@@ -43,7 +43,7 @@
 </div>
 </section>
 
-<section class="band" style="background:var(--panel);border-block:1px solid var(--line)">
+<section class="band" id="open-sec" style="background:var(--panel);border-block:1px solid var(--line)">
 <div class="wrap">
 <div class="sec-h"><h2 id="open-h">This round</h2><span class="small2" id="open-sub"></span></div>
 <fieldset id="form">
@@ -65,6 +65,16 @@
 </div>
 </section>
 
+<div id="fab" class="fab" hidden>
+<div id="fab-panel" class="fab-panel" role="dialog" aria-label="Your note to Claude" hidden>
+<div class="d-flex align-items-center"><b>Your note to Claude</b><button type="button" class="btn-close ms-auto" id="fab-close" aria-label="Close"></button></div>
+<textarea class="form-control mt-2" id="fab-n" rows="5" placeholder="Optional: goes with your answers when you send"></textarea>
+<div class="d-flex align-items-center gap-2 mt-2"><span class="small2">Kept until you send. Esc closes.</span><button class="btn btn-acc btn-sm ms-auto" id="fab-psend" type="button">Send</button></div>
+</div>
+<div id="fab-msg" class="fab-msg" role="status" hidden></div>
+<button type="button" class="fab-b fab-send" id="fab-send">➤ Send<span class="fab-badge" id="fab-badge"></span></button>
+<button type="button" class="fab-b fab-note" id="fab-note" title="Your note to Claude (key N)">✎ Note <kbd>N</kbd></button>
+</div>
 <script src="/static/vendor/bootstrap.bundle.min.js"></script>
 <script src="/static/page.js"></script>
 </body>

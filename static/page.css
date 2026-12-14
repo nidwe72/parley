@@ -165,3 +165,43 @@ fieldset:disabled .opt{opacity:.7;cursor:default}
 .bgjob{display:inline-block;margin-left:6px;padding:0 7px;border:1.5px solid #3b5b8c;border-radius:10px;color:#3b5b8c;font-size:.8em;font-weight:700;background:#fff}.tab.on .bgjob{background:#e8eef8}.jobsbar{position:fixed;left:0;right:0;bottom:0;z-index:50;padding:7px 18px;background:#1f2a3a;color:#e8eef8;font-size:.9rem}.jobsbar a{color:#ffd27a}.jobsbar .small2{color:#b9c4d4}body{padding-bottom:40px}
 .side-empty{display:block;padding:2px 6px;color:var(--muted,#777);font-size:.85rem}
 details[open] > summary .sx{display:none}
+.dec-row{margin:10px 0 4px;display:flex;align-items:flex-start;gap:14px;flex-wrap:wrap}
+.decided{display:flex;gap:8px;align-items:flex-start;border:2px dashed var(--line);border-radius:10px;padding:8px 12px;cursor:pointer;flex:1}
+.decided input{width:18px;height:18px;margin-top:3px;accent-color:var(--acc)}
+.decided:has(input:checked){border-style:solid;border-color:var(--acc);background:var(--acc2)}
+.decided.off{opacity:.55;cursor:default}
+.clear-choice{font-size:.85em;margin-top:10px}
+
+/* PG1 (G2, G7): sidebar headings are links; targets clear the sticky tab bar */
+#side-list h4 a{display:inline;padding:0;color:inherit;font-size:inherit}
+#side-list h4 a:hover{text-decoration:underline;background:none}
+.accordion-item,.band,.tnotes,#g-text{scroll-margin-top:90px}
+/* PG1 (G9, G10): Send and Note stacked in the right margin; the page keeps that strip free */
+.band{padding-right:max(5vw,128px)}
+.fab{position:fixed;right:14px;bottom:56px;z-index:40;display:flex;flex-direction:column;align-items:flex-end;gap:10px}
+.fab-b{width:104px;border:0;border-radius:24px;padding:10px 6px;font:inherit;font-weight:700;color:#fff;box-shadow:0 4px 14px rgba(0,0,0,.28);position:relative;cursor:pointer}
+.fab-send{background:#15803d}.fab-send:hover{background:#116a32}
+.fab-note{background:var(--acc)}.fab-note:hover{background:#a92d17}
+.fab-note.has::after{content:"";position:absolute;top:2px;right:6px;width:11px;height:11px;border-radius:50%;background:#ffd27a;border:2px solid #fff}
+.fab-b kbd{font-size:.7em;padding:0 4px;background:#fff;color:#222;border-radius:3px}
+.fab-badge{position:absolute;top:-9px;right:-4px;background:#fff;color:#15803d;border:2px solid #15803d;border-radius:10px;font-size:12px;padding:0 6px;line-height:1.4}
+.fab-panel{width:min(420px,calc(100vw - 28px));background:var(--panel);border:2px solid var(--acc);border-radius:12px;padding:12px 14px;box-shadow:0 8px 24px rgba(0,0,0,.25)}
+.fab-msg{max-width:300px;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:6px 10px;font-size:14px}
+@media(max-width:720px){.band{padding-right:76px}.fab-b{width:56px;font-size:13px;padding:10px 2px}.fab-b kbd{display:none}}
+
+/* PG2 (K1, G5) */
+.carried{margin:6px 0 -2px;font-style:italic}
+.tag.reo{background:light-dark(#fff1d6,#3a2a10);color:light-dark(#8a5300,#ffd27a);margin-inline-start:8px}
+.reo-row{margin:8px 0}
+
+/* PG4: Settings page */
+.tab.gear{margin-inline-start:auto;font-size:20px;padding-inline:14px}
+.set-row{display:flex;gap:16px;align-items:flex-start;padding:12px 0;border-bottom:1px solid var(--line);max-width:860px}
+.set-row>div{flex:1}
+.saved.ok{color:var(--ok)}.saved.bad{color:var(--acc)}
+.bells{font-weight:400;font-size:13px;margin-inline-start:8px;letter-spacing:2px}
+
+/* PG3 (G6, G8): "changed" is blue, "new" stays red; new rows in Decisions so far */
+.new.chg,.nw.chg{background:#2f5f9e}
+tr.dec-new td{background:light-dark(#fff4d6,#3a2f12)}
+tr.dec-new td:first-child{box-shadow:inset 4px 0 0 #d99a00}

@@ -23,6 +23,8 @@
 #   parley.sh reopen <topic>      bring an archived topic back
 #   parley.sh backup             tar the discussions (projects/) into backups/
 #   parley.sh stop               stop the server
+#   parley.sh settings [herald on|off | herald-policy off|need|done|all | notes N]
+#   parley.sh herald --kind need|done|info|quiet "<sentence>"   label a turn; the policy decides what rings
 set -euo pipefail
 DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT="${PARLEY_PROJECT:-cyrodracs}"
@@ -87,7 +89,7 @@ case "${1:-}" in
     done
     trap - EXIT; echo "got $(date +%s)" > "$d/.listener"; echo "reading your answers" > "$d/.doing"
     python3 "$DIR/parley.py" compact "$t" "$f"; echo "(full: $f)" ;;
-  status|compact|resolve|reply|round|check|doing|phase|answer|newnotes|uml|stopped|ask|set|close|reopen|job|noteanswer) python3 "$DIR/parley.py" "$@" ;;
+  status|compact|resolve|reply|round|check|doing|phase|answer|newnotes|uml|stopped|ask|set|close|reopen|job|noteanswer|settings|herald) python3 "$DIR/parley.py" "$@" ;;
   backup)  # discussions are not in git: tar them (keeps the last 20)
     mkdir -p "$DIR/backups"; f="$DIR/backups/projects-$(date +%Y%m%d-%H%M%S).tar.gz"
     tar -czf "$f" -C "$DIR" --exclude='.listener' projects && echo "$f"

@@ -26,6 +26,38 @@ TYPES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
 HOSTS = {f"127.0.0.1:{PORT}", f"localhost:{PORT}"}
 ORIGINS = {"http://" + h for h in HOSTS}
 last_seen = {}  # topic -> time of the page's last poll
+# PG4 (S1, R2): app-wide settings for all projects and servers; git-ignored (the repo is public)
+SETTINGS = ROOT / "settings.json"
+DEFAULTS = {"herald_policy": "done", "herald_last": "done", "notes_shown": 30}
+POLICIES = ("off", "need", "done", "all")  # what rings: nothing | need | need+done | need+done+info
+
+
+def read_settings():
+    try:
+        s = json.loads(SETTINGS.read_text())
+    except (OSError, ValueError):
+        s = {}
+    return {**DEFAULTS, **{k: v for k, v in s.items() if k in DEFAULTS}}
+
+
+def write_settings(change: dict) -> dict:
+    """Validate and merge `change` into settings.json (flock: two servers share the file)."""
+    with open(ROOT / ".settings.lock", "w") as lk:
+        fcntl.flock(lk, fcntl.LOCK_EX)
+        s = read_settings()
+        for k, v in change.items():
+            if k == "herald_policy" and v in POLICIES:
+                s[k] = v
+                if v != "off":
+                    s["herald_last"] = v  # "herald on" returns to this one (R1)
+            elif k == "notes_shown" and isinstance(v, int) and not isinstance(v, bool) and 5 <= v <= 500:
+                s[k] = v
+            else:
+                raise ValueError(f"bad setting {k}={v!r}")
+        tmp = SETTINGS.with_name(f"settings.json.{os.getpid()}.tmp")
+        tmp.write_text(json.dumps(s, indent=1) + "\n")
+        tmp.replace(SETTINGS)
+    return s
 
 
 def topic_dirs():
@@ -111,8 +143,10 @@ class Handler(BaseHTTPRequestHandler):
         if not self.host_ok():
             return
         parts = self.path.split("?")[0].strip("/").split("/")
-        if parts == [""]:
+        if parts == [""] or parts == ["settings"]:  # PG4: the Settings page has its own address
             return self.file(STATIC, "page.html")
+        if parts == ["api", "settings"]:
+            return self.send(200, json.dumps(read_settings()), TYPES[".json"])
         if parts == ["api", "topics"]:
             out = []
             for p in topic_dirs():
@@ -137,7 +171,8 @@ class Handler(BaseHTTPRequestHandler):
                     jobs[p.name] = [{"title": j["title"], "started": j["started"]} for j in json.loads((p / "jobs.json").read_text()) if j.get("state") == "running"]
                 except (OSError, ValueError, KeyError, TypeError):
                     jobs[p.name] = []
-            return self.send(200, json.dumps({"topics": out, "listening": lis, "doing": doing, "jobs": jobs, "tool": stamp(STATIC)}), TYPES[".json"])
+            return self.send(200, json.dumps({"topics": out, "listening": lis, "doing": doing, "jobs": jobs, "tool": stamp(STATIC),
+                                        "settings": SETTINGS.stat().st_mtime if SETTINGS.exists() else 0}), TYPES[".json"])
         if parts[0] == "static" and len(parts) > 1:
             return self.file(STATIC, "/".join(parts[1:]))
         if parts[0] == "api" and len(parts) == 3 and parts[1] == "seen":
@@ -161,6 +196,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, json.dumps({"stamp": stamp(d), "tool": stamp(STATIC)}), TYPES[".json"])
             if rest == "notes":  # General tab: every note with Claude's answer, newest first
                 return self.send(200, json.dumps(read_notes(d)), TYPES[".json"])
+            if rest == "reopens":  # PG2 (G5, R3): questions the user reopened, not yet folded in
+                return self.send(200, json.dumps(sorted(f.stem[7:] for f in (d / "answers").glob("reopen-*.json"))), TYPES[".json"])
             if rest == "answers":
                 out = []
                 for f in sorted((d / "answers").glob("round-[0-9]*.json")):
@@ -194,6 +231,34 @@ class Handler(BaseHTTPRequestHandler):
         tmp.replace(d / "notes" / f"{nid}.json")
         self.send(200, json.dumps({"ok": True, "id": nid}), TYPES[".json"])
 
+    def post_reopen(self, name):
+        """PG2 (G5, R3): the page never writes discussion.json; it leaves answers/reopen-<id>.json,
+        which the CLI folds in with its next write. Only for a resolved question, only while
+        the current round is not sent (a sent round has nobody to read it)."""
+        d = self.topic(name)
+        try:
+            n = int(self.headers.get("Content-Length", "0"))
+            data = json.loads(self.rfile.read(n)) if 0 < n <= 10_000 else None
+            qid, undo = str(data["id"]), bool(data.get("undo"))
+            j = json.loads((d / "discussion.json").read_text())
+        except (ValueError, KeyError, TypeError, OSError, AttributeError):
+            return self.send(400, "bad request")
+        if not re.match(r"^[A-Za-z0-9-]{1,32}$", qid):
+            return self.send(400, "bad id")
+        f = d / "answers" / f"reopen-{qid}.json"
+        if (d / "answers" / f"round-{j['round']}.json").exists():
+            return self.send(409, "round already sent")
+        if undo:
+            f.unlink(missing_ok=True)
+            return self.send(200, json.dumps({"ok": True}), TYPES[".json"])
+        if not any(q["id"] == qid and q.get("state") == "resolved" for q in j["questions"]):
+            return self.send(400, "not a resolved question")
+        (d / "answers").mkdir(exist_ok=True)
+        tmp = f.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"id": qid, "round": j["round"], "at": time.strftime("%Y-%m-%d %H:%M:%S")}))
+        tmp.replace(f)
+        self.send(200, json.dumps({"ok": True}), TYPES[".json"])
+
     def do_POST(self):
         # Only the page itself may send: another web page in any browser could otherwise
         # post "answers" that the waiting Claude session would take for the user's words.
@@ -204,6 +269,17 @@ class Handler(BaseHTTPRequestHandler):
         parts = self.path.strip("/").split("/")
         if len(parts) == 3 and parts[0] == "t" and parts[2] == "notes":
             return self.post_note(parts[1])
+        if parts == ["api", "settings"]:  # PG4: known keys only, checked types
+            try:
+                n = int(self.headers.get("Content-Length", "0"))
+                data = json.loads(self.rfile.read(n)) if 0 < n <= 10_000 else None
+                if not isinstance(data, dict):
+                    raise ValueError("not an object")
+                return self.send(200, json.dumps(write_settings(data)), TYPES[".json"])
+            except (ValueError, TypeError) as e:
+                return self.send(400, str(e))
+        if len(parts) == 3 and parts[0] == "t" and parts[2] == "reopen":
+            return self.post_reopen(parts[1])
         if parts == ["t", "work", "stop"]:  # K3: stop the Work run after the current phase
             (TOPICS / "work" / "stop-requested").write_text(time.strftime("%Y-%m-%d %H:%M:%S"))
             return self.send(200, json.dumps({"ok": True}), TYPES[".json"])
@@ -238,11 +314,25 @@ class Handler(BaseHTTPRequestHandler):
 
 # ---- small commands for Claude (parley.sh status|compact|resolve|reply|round|check) ----
 
+_folded = []  # reopen files applied by _load; deleted by _save once discussion.json holds them
+
+
 def _load(t):
     d = TOPICS / t
     if t == "archive" or not TOPIC_RE.match(t) or not (d / "discussion.json").is_file():
         sys.exit(f"parley: no topic '{t}'" + (" (archived topics: parley.sh reopen <t>)" if t == "archive" else ""))
-    return d, json.loads((d / "discussion.json").read_text())
+    j = json.loads((d / "discussion.json").read_text())
+    for f in sorted((d / "answers").glob("reopen-*.json")):  # PG2 (G5, R3): questions the user reopened
+        try:
+            r = json.loads(f.read_text())
+        except ValueError:
+            continue
+        q = next((q for q in j["questions"] if q["id"] == r.get("id") and q.get("state") == "resolved"), None)
+        if q:  # nothing is deleted: the old decision moves into the reopened list
+            q["state"] = "open"
+            q.setdefault("reopened", []).append({"round": r.get("round"), "decision": q.pop("decision", None), "spec": q.pop("spec", None)})
+        _folded.append(f)
+    return d, j
 
 
 def _write(f: Path, text: str):
@@ -261,6 +351,9 @@ class _lock:
 
 def _save(d, j):
     _write(d / "discussion.json", json.dumps(j, indent=2, ensure_ascii=False) + "\n")
+    for f in _folded:
+        if f.parent.parent == d:
+            f.unlink(missing_ok=True)
 
 
 def compact(t, f):
@@ -272,7 +365,9 @@ def compact(t, f):
     for qid, x in a.get("answers", {}).items():
         o = next((o for o in qs.get(qid, {}).get("options", []) if o["v"] == x.get("choice")), None)
         c = x.get("choice") or "no choice"
-        out.append(f"{qid.upper()} = {c}" + (f" ({o['label']})" if o else "") + (f" · note: {x['note']}" if x.get("note") else ""))
+        dec = "" if not x.get("choice") or "decided" not in x else (" · DECIDED" if x["decided"] else " · NOT decided (keep open)")
+        extra = (" · REOPENED by you" if x.get("reopened") else "") + (f" · unchanged since round {x['unchanged']}" if x.get("unchanged") else "")
+        out.append(f"{qid.upper()} = {c}" + (f" ({o['label']})" if o else "") + dec + extra + (f" · note: {x['note']}" if x.get("note") else ""))
     if a.get("start"):
         out.append("START phases: " + ", ".join(a["start"]))
     if a.get("commit"):
@@ -317,7 +412,7 @@ def cli(cmd, args):
                     print(f"  {p['id']}: {p.get('state')} {sum(s['done'] for s in st)}/{len(st)} · {p['title']}")
         for q in j["questions"]:
             if q.get("state") != "resolved":
-                print(f"  open {q['id'].upper()}: {q['title']}")
+                print(f"  open {q['id'].upper()}: {q['title']}" + (" (reopened by you)" if q.get("reopened") else ""))
         last = sorted((d / "answers").glob("round-[0-9]*.json"), key=lambda p: int(p.stem.split("-")[1]))
         if last:
             print("latest answers:\n" + compact(args[0], last[-1]))
@@ -467,6 +562,32 @@ def cli(cmd, args):
             sys.exit(f"parley: a topic '{args[0]}' exists already")
         src.rename(TOPICS / args[0])
         print(f"reopened: {args[0]}")
+    elif cmd == "settings":  # [herald on|off | herald-policy off|need|done|all | notes N]: show or change (PG4)
+        if args[:1] == ["herald"] and args[1:2] in (["on"], ["off"]):
+            s = read_settings()
+            s = write_settings({"herald_policy": "off" if args[1] == "off" else s["herald_last"]})
+        elif args[:1] == ["herald-policy"] and len(args) == 2:
+            s = write_settings({"herald_policy": args[1]})
+        elif args[:1] == ["notes"] and len(args) == 2:
+            s = write_settings({"notes_shown": int(args[1])})
+        elif not args:
+            s = read_settings()
+        else:
+            sys.exit("parley: settings [herald on|off | herald-policy off|need|done|all | notes <5-500>]")
+        print(json.dumps(s))
+    elif cmd == "herald":  # --kind need|done|info|quiet "<sentence>" (PG5: S2, R2)
+        kind = args[1] if len(args) > 2 and args[0] == "--kind" else None
+        if kind not in ("need", "done", "info", "quiet"):
+            sys.exit('parley: herald --kind need|done|info|quiet "<one sentence>"')
+        text = " ".join(args[2:]).strip()
+        rings = {"off": (), "need": ("need",), "done": ("need", "done"), "all": ("need", "done", "info")}
+        pol = read_settings()["herald_policy"]
+        _write(ROOT / ".herald-last", f"{time.time()} {kind}\n")  # the Stop hook's proof that this turn was labelled
+        if kind in rings.get(pol, ()) and text:
+            import subprocess
+            r = subprocess.run(["herald", text])
+            sys.exit(r.returncode)
+        print(f"herald: not sent ({kind}; policy {pol})")
     elif cmd == "check":  # resolved questions without a spec reference
         _, j = _load(args[0])
         miss = [q["id"] for q in j["questions"] if q.get("state") == "resolved" and not q.get("spec")]

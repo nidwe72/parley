@@ -4,3 +4,6 @@ server.log
 *.tmp
 __pycache__/
 tools/*.jar
+settings.json
+.settings.lock
+.herald-last
