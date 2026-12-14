@@ -63,7 +63,7 @@ case "${1:-}" in
     if [ "$t" = general ]; then   # General tab: no rounds; returns new notes
       [ -d "$d" ] || { echo "no topic $t" >&2; exit 1; }
       # K2: one session listens to General and passes notes on
-      if [ -f "$d/.listener" ] && o=$(head -c 20 "$d/.listener") && [ "$o" != "$$" ] && tr '\0' ' ' < "/proc/$o/cmdline" 2>/dev/null | grep -q "parley.sh wait general"; then
+      if [ -f "$d/.listener" ] && o=$(head -c 20 "$d/.listener") && [ "$o" != "$$" ] && [[ "$o" =~ ^[0-9]+$ ]] && tr '\0' ' ' 2>/dev/null < "/proc/$o/cmdline" | grep -q "parley.sh wait general"; then
         echo "parley: another session already listens to General (pid $o)" >&2; exit 3
       fi
       end=$(( $(date +%s) + ${3:-12} * 3600 ))
@@ -73,7 +73,7 @@ case "${1:-}" in
         [ "$(date +%s)" -lt "$end" ] || { echo "parley: no notes in time" >&2; exit 2; }
         sleep 2
       done
-      trap - EXIT; echo "got $(date +%s)" > "$d/.listener"; echo "reading your note" > "$d/.doing"; exit 0
+      trap - EXIT; echo "got $(date +%s)" > "$d/.listener"; exit 0
     fi
     n="${3:?round}"
     [ -d "$d" ] || { echo "no topic $t" >&2; exit 1; }

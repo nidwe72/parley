@@ -37,6 +37,11 @@ parley/parley.sh stopped               # Work run: did the user ask to stop? (ex
 parley/parley.sh wait general [hours]     # General tab: returns new notes
 parley/parley.sh answer general <id> "<html>"
 parley/parley.sh phase <id> state|current|steps|step|check|report|committed|show …
+parley/parley.sh job <t> start <id> "<title>" | done <id> ["<html>"] | fail <id> ["<why>"]   # background jobs
+parley/parley.sh noteanswer <t> <round> "<html>"   # answer the note sent with a round
+parley/parley.sh close <t> [--force] | reopen <t>   # archive a finished topic / bring it back
+parley/parley.sh uml <t> <id>      # render blocks/<id>.puml to SVG
+parley/parley.sh backup            # tar projects/ into backups/
 parley/parley.sh serve | stop
 ```
 
@@ -44,7 +49,7 @@ parley/parley.sh serve | stop
 answers, then `wait` again. Do not re-read fragments you do not need.
 
 - Server: `parley.py`, Python standard library, `127.0.0.1:8765` only
-  (`DISCUSS_PORT` to change). Shared by all Claude sessions.
+  (`PARLEY_PORT` to change; `DISCUSS_PORT` still works, legacy). Shared by all Claude sessions.
 - Firefox: profile `discuss` (created on first use), one window the user
   places on the screen they want. A new browser tab is opened only if no
   page polled the server in the last 6 seconds.
@@ -53,11 +58,14 @@ answers, then `wait` again. Do not re-read fragments you do not need.
   page itself (Origin check, JSON). Otherwise any web page in any browser
   could post "answers" that Claude would take for the user's words.
   Bootstrap is served from `static/vendor/`; no internet needed.
-- Endpoints: `/` and `/t/<topic>/` (the page), `/api/topics`, `/api/seen/<t>`
-  (age of the last poll, for `open`),
-  `/api/stamps` (change stamps of all topics and of `static/`, and per
-  topic whether a session listens),
-  `/t/<topic>/<file>`, `/t/<topic>/answers` (GET all, POST one round).
+- Endpoints: `/` and `/t/<topic>/` (the page; a closed or unknown topic
+  redirects to `/`), `/static/…`, `/api/topics`, `/api/seen/<t>` (age of
+  the last poll, for `open`), `/api/stamps` (`topics`: change stamps,
+  `tool`: stamp of `static/`, `listening`, `doing`, `jobs`: running jobs
+  per topic), `/t/<topic>/<file>`, `/t/<topic>/stamp`,
+  `/t/<topic>/answers` (GET all rounds incl. Claude's note answer, POST one
+  round), `/t/<topic>/notes` (GET/POST; used by General),
+  `POST /t/work/stop`. `archive` is never a topic.
 
 ## The page
 
@@ -79,9 +87,9 @@ answers, then `wait` again. Do not re-read fragments you do not need.
   all", "Open questions" and "Mark all read" (removes every "new" mark of the tab).
 - **Listening line** (under the status): "● Claude is listening" while a
   `parley.sh wait` runs for the topic (`projects/<project>/<t>/.listener` holds its
-  pid), "● Claude has your answers and is working on them" for 3 h after
-  answers arrived, otherwise "○ No Claude session is listening. Your input
-  is saved; tell a Claude session "continue parley <topic>"".
+  pid), otherwise "○ No Claude session is listening. Your input is saved;
+  tell a Claude session "continue parley <topic>"". (When answers arrive
+  the working line below takes over.)
 - **Decisions so far**: the last entry under Where we stand, built by the
   page from the resolved questions (decision and spec reference). Claude
   does not write a decision list by hand.
@@ -156,7 +164,7 @@ is open ("No questions open"), with a link "✎ Your note to Claude" to the
 note box.
 
 The free note under a round's questions gets its answer in the same tab:
-box "Your notes in this tab" under the intro (newest first, the newest
+box "Your notes in this tab" under the intro (the newest 6, newest first, the newest
 open), each note with Claude's answer under it. Claude:
 `parley.sh noteanswer <topic> <round> "<html>"` (file
 `answers/round-<n>.reply.html`). Rule: every such note gets an answer
@@ -167,7 +175,8 @@ there, not only in the intro.
 Long jobs Claude starts for a topic (rubber-duck reviews, test runs) show
 in that tab, at the top: a box "Background jobs" with title, a moving
 bar and "running for n min"; finished ones with ✓ and a link to the
-result for a day. Kept apart from the working sign (round 34): ⟳ on a
+result for a day (the page hides finished jobs after a day; the file
+is pruned at the next `job` call). Kept apart from the working sign (round 34): ⟳ on a
 tab means only "Claude itself works on this topic now"; a running
 background job shows as a separate blue badge "◷ n" on the tab, and, like
 the Claude console's "2 background agents running", a dark bar at the
@@ -214,10 +223,10 @@ origin checks); `GET /t/general/notes` lists them with Claude's answers.
 **Only what Claude sets counts (K1):** the tab shows a turning ⟳ and the
 line under the status reads in bold "⟳ Claude is working on this: <what
 now>" exactly while `projects/<project>/<t>/.doing` holds a text. `wait` sets
-"reading your answers" / "reading your note" when something arrives;
-`parley.sh round <t>` clears it; a new `wait` does not (so a background
-job such as a rubber-duck review stays visible while Claude listens; round
-29). Claude sets a text for every background job it starts for a topic. One state at a time: your turn / Claude
+"reading your answers" when a round arrives; `parley.sh round <t>` clears
+it; a new `wait` does not. Background jobs are not shown here but as
+jobs (see Background jobs, round 34). The General tab never shows ⟳: each
+note there shows its own state (code review 3). One state at a time: your turn / Claude
 is working / Claude is listening / nobody listening. Claude
 sets the text with `parley.sh doing <topic> "<text>"` and should do so
 at each larger step; it shows whether or not a wait runs, for 3 h at most.
@@ -231,6 +240,10 @@ projects/<project>/<topic>/
   blocks/<id>.html       overview and background blocks (HTML fragments)
   questions/<id>.html    explanation of one question (HTML fragment)
   answers/round-<n>.json written by the page on "Send"
+  answers/round-<n>.reply.html   Claude's answer to the round's note (noteanswer)
+  notes/                 General only: one JSON per note (+ .reply.html, .taken)
+  jobs.json              background jobs (parley.sh job)
+  .listener .doing .lock runtime files of wait, doing, CLI (not shown on the page)
   review-*.md            rubber-duck reports a question refers to (optional)
 ```
 
@@ -317,7 +330,9 @@ projects/<project>/<topic>/
     decision has no `spec` (`--force` overrides). `parley.sh reopen
     <topic>` brings it back, for the rare case "closed too early". A
     decided question that comes up again goes into a **new** topic that
-    starts from the spec section and links the archived one.
+    starts from the spec section (archived topics have no page; the backup
+keeps them). `close` never touches the fixed tabs General and Work. The page address of
+    a closed topic redirects to the start page.
 11. Every change to the tool updates this README in the same step.
 12. Every note with a question mark gets an answer box
     (`parley.sh reply`); the choice still counts unless the answer changes it.

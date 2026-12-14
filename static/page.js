@@ -68,8 +68,10 @@ async function trees(html) {
 
 async function fragment(kind, id) {
   const t = T[cur], k = kind + '/' + id;
-  if (!(k in t.frag)) t.frag[k] = await fetchJ(base() + `${kind}/${id}.html`).then(trees).catch(() => `<p class="small2">Missing ${esc(k)}.html</p>`);
-  return t.frag[k];
+  if (k in t.frag) return t.frag[k];
+  const v = await fetchJ(base() + `${kind}/${id}.html`).then(trees).catch(() => `<p class="small2">Missing ${esc(k)}.html</p>`);
+  t.frag[k] = v;   // t.frag may have been replaced by a load() meanwhile: return v, not t.frag[k]
+  return v;
 }
 const discs = d => d.discussions?.length ? d.discussions : [{id: '', title: '', background: d.background || []}];
 const allBg = d => discs(d).flatMap(x => x.background || []);
@@ -131,7 +133,7 @@ function tabs() {
   const html = order.map(id => {
     const t = T[id]; if (!t?.D) return '';
     const n = openQs(t.D).length;
- const busy = doingMap[id] ? ' <span class="spin-ic" title="Claude is working on this">⟳</span>' : '';
+ const busy = doingMap[id] && id !== 'general' ? ' <span class="spin-ic" title="Claude is working on this">⟳</span>' : '';
     const nj = (jobsMap[id] || []).length;
     const bg = nj ? ` <span class="bgjob" title="${nj} background job${nj > 1 ? 's' : ''} running">◷ ${nj}</span>` : '';
     return `<button type="button" class="tab${id === cur ? ' on' : ''}" data-tab="${id}" aria-pressed="${id === cur}">${esc(t.D.title)}${busy}${bg}${turn(t) ? ` <span class="dot">${n}</span>` : (n && !busy ? ' <span class="tw">waiting</span>' : '')}</button>`;
@@ -348,7 +350,7 @@ const pendingNotes = id => notesAbout(id).filter(n => !n.reply);
 // background jobs of a topic (rubber-duck reviews …): topics/<t>/jobs.json, set by `parley.sh job`
 const ago = s => { const m = Math.round((Date.now() / 1000 - s) / 60); return m < 1 ? 'just now' : m < 60 ? m + ' min' : Math.round(m / 6) / 10 + ' h'; };
 function jobsBox() {
-  const js = T[cur]?.jobs || [];
+  const js = (T[cur]?.jobs || []).filter(j => j.state === 'running' || Date.now() / 1000 - (j.ended || 0) < 86400);  // finished: a day
   if (!js.length) return '';
   return `<div class="jobs"><b>Background jobs</b>` + js.map(j => `<div class="job job-${esc(j.state)}"><div class="jh">${j.state === 'running' ? '<span class="spin-ic">⟳</span>' : j.state === 'done' ? '✓' : '✗'} <b>${esc(j.title)}</b> <span class="small2">${j.state === 'running' ? 'running for ' + ago(j.started) : (j.state === 'done' ? 'done ' : 'failed ') + ago(j.ended) + ' ago'}</span></div>${j.state === 'running' ? '<div class="pbar ind"><div></div></div>' : ''}${j.result ? `<div class="small2">${j.result}</div>` : ''}</div>`).join('') + `</div>`;
 }
@@ -520,14 +522,20 @@ async function poll() {
     let curChanged = false;
     for (const id of order) {
       T[id] ||= {stamp: null, answers: [], frag: {}};
-      if (topics[id] !== T[id].stamp) { T[id].stamp = topics[id]; await load(id); if (id === cur) curChanged = true; }
+      if (topics[id] !== T[id].stamp) {
+        try { await load(id); T[id].stamp = topics[id]; if (id === cur) curChanged = true; }   // stamp only after a good load: retried next poll
+        catch (e) { /* half-written or new topic folder: try again next poll */ }
+      }
     }
-    if (!cur || !T[cur]) {
+    for (const id of Object.keys(T)) if (!(id in topics)) delete T[id];   // closed topics
+    if (!cur || !(cur in topics) || !T[cur]?.D) {
       let saved = null; try { saved = localStorage.getItem('discuss:tab'); } catch (e) {}
-      cur = [pathTopic, saved].find(x => x && T[x]) || order.find(id => turn(T[id])) || order[0];
+      cur = [pathTopic, saved].find(x => x && T[x]?.D) || order.find(id => T[id]?.D && turn(T[id])) || order.find(id => T[id]?.D);
+      if (cur && location.pathname !== '/t/' + cur + '/') history.replaceState(null, '', '/t/' + cur + '/');
       curChanged = true;
     }
-    if (curChanged || (cur !== 'general' && T.general && topics.general !== lastGeneral)) await render(); else { tabs(); jobsBar(); listenLine(); }
+    if (curChanged || (cur !== 'general' && T.general && topics.general !== lastGeneral)) await render(); else { tabs(); listenLine(); }
+    jobsBar();
     lastGeneral = topics.general;
   } catch (e) { $('state').textContent = 'Server not reachable; retrying…'; $('state').className = 'state wait'; }
   setTimeout(poll, 2000);

@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """parley: local discussion server (see README.md).
 
-Serves the page template (static/) and one folder per topic (topics/<topic>/),
-receives answers (POST) into topics/<topic>/answers/round-<n>.json.
+Serves the page template (static/) and one folder per topic (projects/<project>/<topic>/),
+receives answers (POST) into projects/<project>/<topic>/answers/round-<n>.json.
 Bound to 127.0.0.1 only. Standard library only.
 """
+import fcntl
 import json
 import os
 import re
@@ -31,7 +32,7 @@ def topic_dirs():
     """Real topic folders, sorted; symlinks (old names) are left out."""
     if not TOPICS.exists():
         return []
-    return sorted(p for p in TOPICS.iterdir() if p.is_dir() and not p.is_symlink() and p.name != "archive")
+    return sorted(p for p in TOPICS.iterdir() if p.is_dir() and not p.is_symlink() and p.name != "archive" and TOPIC_RE.match(p.name))
 
 
 def stamp(folder: Path) -> float:
@@ -94,7 +95,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send(200, p.read_bytes(), TYPES.get(p.suffix, "application/octet-stream"))
 
     def topic(self, name):
-        if not TOPIC_RE.match(name):
+        if not TOPIC_RE.match(name) or name == "archive":  # archived topics have no page
             return None
         d = TOPICS / name
         return d if d.is_dir() else None
@@ -145,6 +146,12 @@ class Handler(BaseHTTPRequestHandler):
         if parts[0] == "t" and len(parts) >= 2:
             d = self.topic(parts[1])
             if d is None:
+                if len(parts) == 2 or (len(parts) == 3 and parts[2] == ""):  # page of a closed/unknown topic: go to the start page
+                    self.send_response(302)
+                    self.send_header("Location", "/")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
                 return self.send(404, "no such topic")
             rest = "/".join(parts[2:])
             if rest == "":
@@ -233,13 +240,27 @@ class Handler(BaseHTTPRequestHandler):
 
 def _load(t):
     d = TOPICS / t
+    if t == "archive" or not TOPIC_RE.match(t) or not (d / "discussion.json").is_file():
+        sys.exit(f"parley: no topic '{t}'" + (" (archived topics: parley.sh reopen <t>)" if t == "archive" else ""))
     return d, json.loads((d / "discussion.json").read_text())
 
 
+def _write(f: Path, text: str):
+    """Atomic write with a unique tmp name (two background jobs may write at once)."""
+    tmp = f.with_name(f"{f.name}.{os.getpid()}.tmp")
+    tmp.write_text(text)
+    tmp.replace(f)
+
+
+class _lock:
+    """Serialises read-modify-write of one topic's files (jobs.json, discussion.json)."""
+    def __init__(self, d): self.f = open(d / ".lock", "w")
+    def __enter__(self): fcntl.flock(self.f, fcntl.LOCK_EX); return self
+    def __exit__(self, *a): fcntl.flock(self.f, fcntl.LOCK_UN); self.f.close()
+
+
 def _save(d, j):
-    tmp = d / "discussion.json.tmp"
-    tmp.write_text(json.dumps(j, indent=2, ensure_ascii=False) + "\n")
-    tmp.replace(d / "discussion.json")
+    _write(d / "discussion.json", json.dumps(j, indent=2, ensure_ascii=False) + "\n")
 
 
 def compact(t, f):
@@ -273,7 +294,10 @@ def cli(cmd, args):
         print(compact(args[0], args[1]))
     elif cmd == "status" and not args:  # all topics: the first command of a new session
         for p in topic_dirs():
-            cli("status", [p.name])
+            try:
+                cli("status", [p.name])
+            except (SystemExit, OSError, ValueError, KeyError) as e:
+                print(f"{p.name}: unreadable ({e})")
             print()
     elif cmd == "status":
         d, j = _load(args[0])
@@ -393,42 +417,54 @@ def cli(cmd, args):
         d, j = _load(args[0])
         j[args[1]] = args[2]
         _save(d, j)
-    elif cmd == "job":  # <t> start <id> "<title>" | done <id> "<result html>" | fail <id> "<why>"
-        d = TOPICS / args[0]
+    elif cmd == "job":  # <t> start <id> "<title>" | done <id> ["<result html>"] | fail <id> ["<why>"]
+        if len(args) < 3 or args[1] not in ("start", "done", "fail") or (args[1] == "start" and len(args) < 4):
+            sys.exit('parley: job <topic> start <id> "<title>" | done <id> ["<html>"] | fail <id> ["<why>"]')
+        d, _ = _load(args[0])
         f = d / "jobs.json"
-        jobs = json.loads(f.read_text()) if f.exists() else []
-        what, jid = args[1], args[2]
-        if what == "start":
-            jobs = [x for x in jobs if x["id"] != jid] + [{"id": jid, "title": args[3], "state": "running", "started": time.time()}]
-        else:
-            j = _find(jobs, jid, "job")
-            j.update(state="done" if what == "done" else "failed", ended=time.time(), result=args[3] if len(args) > 3 else "")
-        jobs = [x for x in jobs if x["state"] == "running" or time.time() - x.get("ended", 0) < 24 * 3600]  # done ones stay a day
-        tmp = d / "jobs.json.tmp"
-        tmp.write_text(json.dumps(jobs, indent=1, ensure_ascii=False))
-        tmp.replace(f)
+        with _lock(d):
+            jobs = json.loads(f.read_text()) if f.exists() else []
+            what, jid = args[1], args[2]
+            if what == "start":
+                jobs = [x for x in jobs if x["id"] != jid] + [{"id": jid, "title": args[3], "state": "running", "started": time.time()}]
+            else:
+                _find(jobs, jid, "job").update(state="done" if what == "done" else "failed", ended=time.time(), result=args[3] if len(args) > 3 else "")
+            jobs = [x for x in jobs if x["state"] == "running" or time.time() - x.get("ended", 0) < 24 * 3600]  # finished ones stay a day
+            _write(f, json.dumps(jobs, indent=1, ensure_ascii=False))
     elif cmd == "noteanswer":  # <t> <round> "<html>": answer to the free note sent with a round
         d, j = _load(args[0])
-        f = d / "answers" / f"round-{int(args[1])}.reply.html"
-        if not f.with_name(f"round-{int(args[1])}.json").exists():
+        a = d / "answers" / f"round-{int(args[1])}.json"
+        if not a.exists():
             sys.exit(f"parley: round {args[1]} of {args[0]} was not sent")
-        f.write_text(args[2])
+        if not json.loads(a.read_text()).get("general", "").strip():
+            sys.exit(f"parley: round {args[1]} of {args[0]} has no note to answer")
+        _write(a.with_suffix(".reply.html"), args[2])
         print(f"answered the note of round {args[1]}")
     elif cmd == "close":  # <t> [--force]: archive a finished topic (R1): hidden from the tabs, kept
         d, j = _load(args[0])
+        if j.get("kind") in ("general", "work"):
+            sys.exit(f"parley: {args[0]} is a fixed tab and is never closed")
         miss = [q["id"] for q in j["questions"] if q.get("state") == "resolved" and not q.get("spec")]
         still = [q["id"] for q in j["questions"] if q.get("state") != "resolved"]
         if (miss or still) and "--force" not in args:
             sys.exit(f"parley: not closed. open: {', '.join(still) or '-'}; no spec recorded: {', '.join(miss) or '-'} (--force to close anyway)")
+        dst = TOPICS / "archive" / args[0]
+        if dst.exists():
+            sys.exit(f"parley: archive/{args[0]} already exists; rename it first")
+        if listening(d) == "wait":
+            print(f"parley: note: a session still waits on {args[0]}; stop that wait (it would run until its timeout)")
         (TOPICS / "archive").mkdir(exist_ok=True)
-        (d / ".listener").unlink(missing_ok=True)
-        (d / ".doing").unlink(missing_ok=True)
-        d.rename(TOPICS / "archive" / args[0])
+        for x in (".listener", ".doing", ".lock"):
+            (d / x).unlink(missing_ok=True)
+        d.rename(dst)
         print(f"closed: {args[0]} → archive/{args[0]}")
     elif cmd == "reopen":  # <t>: back from the archive (rare: closed too early)
         src = TOPICS / "archive" / args[0]
         if not src.is_dir():
-            sys.exit(f"parley: no archived topic '{args[0]}'; archived: {', '.join(p.name for p in (TOPICS / 'archive').iterdir()) if (TOPICS / 'archive').exists() else '-'}")
+            arch = TOPICS / "archive"
+            sys.exit(f"parley: no archived topic '{args[0]}'; archived: {', '.join(p.name for p in arch.iterdir()) if arch.exists() else '-'}")
+        if (TOPICS / args[0]).exists():
+            sys.exit(f"parley: a topic '{args[0]}' exists already")
         src.rename(TOPICS / args[0])
         print(f"reopened: {args[0]}")
     elif cmd == "check":  # resolved questions without a spec reference
