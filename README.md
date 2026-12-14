@@ -25,7 +25,7 @@ parley/parley.sh open <topic>      # start server; open the page in the "discuss
 parley/parley.sh wait <topic> <n> [hours]   # (Claude, in the background) returns when round n
                                      # is sent, printed compactly ("D1 = A (Do now) · note: …");
                                      # gives up after 12 h (exit 2)
-parley/parley.sh status <topic>    # round, open questions, latest answers: resume after a break
+parley/parley.sh status [topic]    # round, open questions, latest answers; without topic: all tabs (resume after a break)
 parley/parley.sh resolve <topic> <id> "<decision>" [spec]
 parley/parley.sh reply <topic> <id> <round> "<html>"   # append an answer box to a question
 parley/parley.sh round <topic>     # start the next round
@@ -40,7 +40,7 @@ parley/parley.sh phase <id> state|current|steps|step|check|report|committed|show
 parley/parley.sh serve | stop
 ```
 
-**Resuming in a new session:** `parley.sh status <topic>`, then act on the
+**Resuming in a new session:** `parley.sh status` (all tabs) or `parley.sh status <topic>`, then act on the
 answers, then `wait` again. Do not re-read fragments you do not need.
 
 - Server: `parley.py`, Python standard library, `127.0.0.1:8765` only
@@ -148,6 +148,35 @@ user's answer; "stop after this phase" exists since K3.
 Draft field names `gen`, `sel`, `commit`, `about`, `gtext` must not be
 used as question ids. Redraws run one after another (an older one can
 never overwrite a newer one).
+
+## Notes sent with a round (round 35)
+
+The sidebar always lists **This round** (round 36), also when no question
+is open ("No questions open"), with a link "✎ Your note to Claude" to the
+note box.
+
+The free note under a round's questions gets its answer in the same tab:
+box "Your notes in this tab" under the intro (newest first, the newest
+open), each note with Claude's answer under it. Claude:
+`parley.sh noteanswer <topic> <round> "<html>"` (file
+`answers/round-<n>.reply.html`). Rule: every such note gets an answer
+there, not only in the intro.
+
+## Background jobs (round 33)
+
+Long jobs Claude starts for a topic (rubber-duck reviews, test runs) show
+in that tab, at the top: a box "Background jobs" with title, a moving
+bar and "running for n min"; finished ones with ✓ and a link to the
+result for a day. Kept apart from the working sign (round 34): ⟳ on a
+tab means only "Claude itself works on this topic now"; a running
+background job shows as a separate blue badge "◷ n" on the tab, and, like
+the Claude console's "2 background agents running", a dark bar at the
+bottom of the page lists every running job of all tabs (click: go to
+its tab). `/api/stamps` carries `jobs` (running ones per topic). Claude:
+`parley.sh job <topic> start <id> "<title>"` when it starts one,
+`… done <id> "<result html>"` (or `fail`) when it ends. Data:
+`projects/<project>/<topic>/jobs.json`. Rule: every background job for a
+topic gets a job entry, in every topic it concerns.
 
 ## The General tab (round 21, G1/G2 = A)
 
@@ -281,8 +310,14 @@ projects/<project>/<topic>/
    passes.
 9. Save tokens: only new fragments per round; screenshots only for a new
    kind of layout; reuse blocks by id.
-10. A finished topic is not kept as a record (user, 2026-12-14); delete its
-    folder once its decisions are in the specs.
+10. A finished topic is **closed** (R1, round 32; replaces "delete" of
+    round 9): `parley.sh close <topic>` moves it to
+    `projects/<project>/archive/<topic>/`; it disappears from the tabs,
+    stays in the backup, and refuses while questions are open or a
+    decision has no `spec` (`--force` overrides). `parley.sh reopen
+    <topic>` brings it back, for the rare case "closed too early". A
+    decided question that comes up again goes into a **new** topic that
+    starts from the spec section and links the archived one.
 11. Every change to the tool updates this README in the same step.
 12. Every note with a question mark gets an answer box
     (`parley.sh reply`); the choice still counts unless the answer changes it.

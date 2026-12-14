@@ -31,7 +31,7 @@ def topic_dirs():
     """Real topic folders, sorted; symlinks (old names) are left out."""
     if not TOPICS.exists():
         return []
-    return sorted(p for p in TOPICS.iterdir() if p.is_dir() and not p.is_symlink())
+    return sorted(p for p in TOPICS.iterdir() if p.is_dir() and not p.is_symlink() and p.name != "archive")
 
 
 def stamp(folder: Path) -> float:
@@ -122,7 +122,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, json.dumps(out), TYPES[".json"])
         if parts == ["api", "stamps"]:
             now = time.time()
-            out, lis, doing = {}, {}, {}
+            out, lis, doing, jobs = {}, {}, {}, {}
             for p in topic_dirs():
                 last_seen[p.name] = now
                 out[p.name] = stamp(p)
@@ -132,7 +132,11 @@ class Handler(BaseHTTPRequestHandler):
                     doing[p.name] = f.read_text().strip() if time.time() - f.stat().st_mtime < 3 * 3600 else ""
                 except OSError:
                     doing[p.name] = ""
-            return self.send(200, json.dumps({"topics": out, "listening": lis, "doing": doing, "tool": stamp(STATIC)}), TYPES[".json"])
+                try:  # running background jobs (round 34: shown apart from the working sign)
+                    jobs[p.name] = [{"title": j["title"], "started": j["started"]} for j in json.loads((p / "jobs.json").read_text()) if j.get("state") == "running"]
+                except (OSError, ValueError, KeyError, TypeError):
+                    jobs[p.name] = []
+            return self.send(200, json.dumps({"topics": out, "listening": lis, "doing": doing, "jobs": jobs, "tool": stamp(STATIC)}), TYPES[".json"])
         if parts[0] == "static" and len(parts) > 1:
             return self.file(STATIC, "/".join(parts[1:]))
         if parts[0] == "api" and len(parts) == 3 and parts[1] == "seen":
@@ -152,9 +156,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, json.dumps(read_notes(d)), TYPES[".json"])
             if rest == "answers":
                 out = []
-                for f in sorted((d / "answers").glob("round-*.json")):
+                for f in sorted((d / "answers").glob("round-[0-9]*.json")):
                     try:
-                        out.append(json.loads(f.read_text()))
+                        a = json.loads(f.read_text())
+                        r = f.with_suffix(".reply.html")  # Claude's answer to the round's note (round 35)
+                        a["reply"] = r.read_text() if r.exists() else ""
+                        out.append(a)
                     except ValueError:
                         pass
                 return self.send(200, json.dumps(out), TYPES[".json"])
@@ -264,6 +271,10 @@ def _find(items, key, what):
 def cli(cmd, args):
     if cmd == "compact":
         print(compact(args[0], args[1]))
+    elif cmd == "status" and not args:  # all topics: the first command of a new session
+        for p in topic_dirs():
+            cli("status", [p.name])
+            print()
     elif cmd == "status":
         d, j = _load(args[0])
         print(f"{args[0]}: {j.get('title')} · round {j['round']} · " +
@@ -283,7 +294,7 @@ def cli(cmd, args):
         for q in j["questions"]:
             if q.get("state") != "resolved":
                 print(f"  open {q['id'].upper()}: {q['title']}")
-        last = sorted((d / "answers").glob("round-*.json"), key=lambda p: int(p.stem.split("-")[1]))
+        last = sorted((d / "answers").glob("round-[0-9]*.json"), key=lambda p: int(p.stem.split("-")[1]))
         if last:
             print("latest answers:\n" + compact(args[0], last[-1]))
     elif cmd == "resolve":  # <t> <id[,id…]> <decision> [spec]
@@ -382,6 +393,44 @@ def cli(cmd, args):
         d, j = _load(args[0])
         j[args[1]] = args[2]
         _save(d, j)
+    elif cmd == "job":  # <t> start <id> "<title>" | done <id> "<result html>" | fail <id> "<why>"
+        d = TOPICS / args[0]
+        f = d / "jobs.json"
+        jobs = json.loads(f.read_text()) if f.exists() else []
+        what, jid = args[1], args[2]
+        if what == "start":
+            jobs = [x for x in jobs if x["id"] != jid] + [{"id": jid, "title": args[3], "state": "running", "started": time.time()}]
+        else:
+            j = _find(jobs, jid, "job")
+            j.update(state="done" if what == "done" else "failed", ended=time.time(), result=args[3] if len(args) > 3 else "")
+        jobs = [x for x in jobs if x["state"] == "running" or time.time() - x.get("ended", 0) < 24 * 3600]  # done ones stay a day
+        tmp = d / "jobs.json.tmp"
+        tmp.write_text(json.dumps(jobs, indent=1, ensure_ascii=False))
+        tmp.replace(f)
+    elif cmd == "noteanswer":  # <t> <round> "<html>": answer to the free note sent with a round
+        d, j = _load(args[0])
+        f = d / "answers" / f"round-{int(args[1])}.reply.html"
+        if not f.with_name(f"round-{int(args[1])}.json").exists():
+            sys.exit(f"parley: round {args[1]} of {args[0]} was not sent")
+        f.write_text(args[2])
+        print(f"answered the note of round {args[1]}")
+    elif cmd == "close":  # <t> [--force]: archive a finished topic (R1): hidden from the tabs, kept
+        d, j = _load(args[0])
+        miss = [q["id"] for q in j["questions"] if q.get("state") == "resolved" and not q.get("spec")]
+        still = [q["id"] for q in j["questions"] if q.get("state") != "resolved"]
+        if (miss or still) and "--force" not in args:
+            sys.exit(f"parley: not closed. open: {', '.join(still) or '-'}; no spec recorded: {', '.join(miss) or '-'} (--force to close anyway)")
+        (TOPICS / "archive").mkdir(exist_ok=True)
+        (d / ".listener").unlink(missing_ok=True)
+        (d / ".doing").unlink(missing_ok=True)
+        d.rename(TOPICS / "archive" / args[0])
+        print(f"closed: {args[0]} → archive/{args[0]}")
+    elif cmd == "reopen":  # <t>: back from the archive (rare: closed too early)
+        src = TOPICS / "archive" / args[0]
+        if not src.is_dir():
+            sys.exit(f"parley: no archived topic '{args[0]}'; archived: {', '.join(p.name for p in (TOPICS / 'archive').iterdir()) if (TOPICS / 'archive').exists() else '-'}")
+        src.rename(TOPICS / args[0])
+        print(f"reopened: {args[0]}")
     elif cmd == "check":  # resolved questions without a spec reference
         _, j = _load(args[0])
         miss = [q["id"] for q in j["questions"] if q.get("state") == "resolved" and not q.get("spec")]

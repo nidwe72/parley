@@ -17,6 +17,10 @@
 #   parley.sh uml <topic> <id>   render blocks/<id>.puml to SVG (PlantUML)
 #   parley.sh doing <topic> "<text>"   what Claude is doing now (shown while it works)
 #   parley.sh phase <id> state|current|steps|step|check|report …   progress in the Work tab
+#   parley.sh job <topic> start|done|fail <id> "<text>"   background job shown in the tab
+#   parley.sh noteanswer <topic> <round> "<html>"   answer the note sent with a round
+#   parley.sh close <topic> [--force]   archive a finished topic (hidden, kept)
+#   parley.sh reopen <topic>      bring an archived topic back
 #   parley.sh backup             tar the discussions (projects/) into backups/
 #   parley.sh stop               stop the server
 set -euo pipefail
@@ -83,13 +87,13 @@ case "${1:-}" in
     done
     trap - EXIT; echo "got $(date +%s)" > "$d/.listener"; echo "reading your answers" > "$d/.doing"
     python3 "$DIR/parley.py" compact "$t" "$f"; echo "(full: $f)" ;;
-  status|compact|resolve|reply|round|check|doing|phase|answer|newnotes|uml|stopped|ask|set) python3 "$DIR/parley.py" "$@" ;;
+  status|compact|resolve|reply|round|check|doing|phase|answer|newnotes|uml|stopped|ask|set|close|reopen|job|noteanswer) python3 "$DIR/parley.py" "$@" ;;
   backup)  # discussions are not in git: tar them (keeps the last 20)
     mkdir -p "$DIR/backups"; f="$DIR/backups/projects-$(date +%Y%m%d-%H%M%S).tar.gz"
     tar -czf "$f" -C "$DIR" --exclude='.listener' projects && echo "$f"
     ls -1t "$DIR"/backups/projects-*.tar.gz | tail -n +21 | xargs -r rm -f ;;
   stop) pkill -f "$DIR/parley.py" && echo stopped || echo "not running" ;;
-  *) sed -n '2,21p' "$0"; exit 1 ;;
+  *) sed -n '2,25p' "$0"; exit 1 ;;
 esac
 exit
 }

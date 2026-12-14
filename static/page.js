@@ -132,7 +132,9 @@ function tabs() {
     const t = T[id]; if (!t?.D) return '';
     const n = openQs(t.D).length;
  const busy = doingMap[id] ? ' <span class="spin-ic" title="Claude is working on this">⟳</span>' : '';
-    return `<button type="button" class="tab${id === cur ? ' on' : ''}" data-tab="${id}" aria-pressed="${id === cur}">${esc(t.D.title)}${busy}${turn(t) ? ` <span class="dot">${n}</span>` : (n && !busy ? ' <span class="tw">waiting</span>' : '')}</button>`;
+    const nj = (jobsMap[id] || []).length;
+    const bg = nj ? ` <span class="bgjob" title="${nj} background job${nj > 1 ? 's' : ''} running">◷ ${nj}</span>` : '';
+    return `<button type="button" class="tab${id === cur ? ' on' : ''}" data-tab="${id}" aria-pressed="${id === cur}">${esc(t.D.title)}${busy}${bg}${turn(t) ? ` <span class="dot">${n}</span>` : (n && !busy ? ' <span class="tw">waiting</span>' : '')}</button>`;
   }).join('');
   if (html !== lastTabs) { $('tabs').innerHTML = html; lastTabs = html; }
   const mine = order.filter(id => T[id]?.D && turn(T[id]));
@@ -152,7 +154,7 @@ async function renderNow() {
   tabs();
   $('title').textContent = d.title;
   $('rtag').textContent = `Discussion · round ${d.round}`;
-  $('intro').innerHTML = (d.intro || '') + (d.kind === 'general' ? '' : topicNotes());
+  $('intro').innerHTML = (d.intro || '') + jobsBox() + (d.kind === 'general' ? '' : roundNotes() + topicNotes());
   $('open-h').textContent = d.kind === 'work' ? 'Phases' : 'This round';
   if (d.kind === 'general') { $('rtag').textContent = 'Notes at any time'; return renderGeneral(keep); }
   if (d.kind === 'work') { $('rtag').textContent = `Implementation · start ${d.round}`; return renderWork(sent, keep); }
@@ -331,10 +333,31 @@ function decisions(res) {
 }
 
 // whether a Claude session is waiting for this topic (discuss.sh wait writes topics/<t>/.listener)
-let listen = {}, doingMap = {};
+let listen = {}, doingMap = {}, jobsMap = {};
+// round 34: like the Claude console ("2 background agents running"): one bar at the bottom, apart from ⟳
+function jobsBar() {
+  const all = order.flatMap(id => (jobsMap[id] || []).map(j => ({id, ...j})));
+  const el = $('jobsbar');
+  if (!all.length) { el.hidden = true; el.innerHTML = ''; return; }
+  el.hidden = false;
+  el.innerHTML = `<b>◷ ${all.length} background job${all.length > 1 ? 's' : ''} running</b>` + all.map(j => ` · <a href="#${esc(j.id)}:" data-gotab="${esc(j.id)}">${esc(T[j.id]?.D?.title || j.id)}</a>: ${esc(j.title)} <span class="small2">(${ago(j.started)})</span>`).join('');
+}
 // notes sent in the General tab about a topic: shown in that topic's tab with their state
 const notesAbout = id => (T.general?.notes || []).filter(n => (Array.isArray(n.about) ? n.about : [n.about]).includes(id));
 const pendingNotes = id => notesAbout(id).filter(n => !n.reply);
+// background jobs of a topic (rubber-duck reviews …): topics/<t>/jobs.json, set by `parley.sh job`
+const ago = s => { const m = Math.round((Date.now() / 1000 - s) / 60); return m < 1 ? 'just now' : m < 60 ? m + ' min' : Math.round(m / 6) / 10 + ' h'; };
+function jobsBox() {
+  const js = T[cur]?.jobs || [];
+  if (!js.length) return '';
+  return `<div class="jobs"><b>Background jobs</b>` + js.map(j => `<div class="job job-${esc(j.state)}"><div class="jh">${j.state === 'running' ? '<span class="spin-ic">⟳</span>' : j.state === 'done' ? '✓' : '✗'} <b>${esc(j.title)}</b> <span class="small2">${j.state === 'running' ? 'running for ' + ago(j.started) : (j.state === 'done' ? 'done ' : 'failed ') + ago(j.ended) + ' ago'}</span></div>${j.state === 'running' ? '<div class="pbar ind"><div></div></div>' : ''}${j.result ? `<div class="small2">${j.result}</div>` : ''}</div>`).join('') + `</div>`;
+}
+// round 35: the free notes you sent with a round, with Claude's answer, newest first
+function roundNotes() {
+  const rs = (T[cur]?.answers || []).filter(a => (a.general || '').trim()).sort((a, b) => b.round - a.round).slice(0, 6);
+  if (!rs.length) return '';
+  return `<div class="tnotes"><b>Your notes in this tab</b>` + rs.map((a, i) => `<details class="hist"${i === 0 ? ' open' : ''}><summary><span class="small2">Round ${a.round} · ${esc(a.sent || '')}</span> <span class="tag${a.reply ? ' ok' : ''}">${a.reply ? 'answered' : 'not answered yet'}</span> <span class="sx">${esc(a.general.trim().split('\n').pop().slice(0, 70))}</span></summary><div style="white-space:pre-wrap">${esc(a.general.trim())}</div>${a.reply ? `<div class="reply"><b>Claude</b>${a.reply}</div>` : ''}</details>`).join('') + `</div>`;
+}
 function topicNotes() {
   const ns = notesAbout(cur).slice(0, 8);
   if (!ns.length) return '';
@@ -359,7 +382,8 @@ function side(open, res, sent, ovs) {
   }).join('');
   $('side-list').innerHTML =
     (ovs.length ? `<h4>Where we stand</h4>` + ovs.map(b => a('b-' + b.id, '★', b.title)).join('') : '') +
-    (open.length ? `<h4>This round</h4>` + byDisc(open, q => sent ? '' : (draft[q.id]?.choice ? '✓' : '•')) : '') +
+    `<h4>This round</h4>` + (open.length ? byDisc(open, q => sent ? '' : (draft[q.id]?.choice ? '✓' : '•')) : `<span class="side-empty">No questions open</span>`) +
+    `<a href="#n-gen" class="side-note"><span class="k">✎</span><span>${sent ? 'Sent; waiting for Claude' : 'Your note to Claude'}</span></a>` +
     (allBg(D()).length ? `<h4>Background</h4>` + allBg(D()).map(b => a('b-' + b.id, '▸', b.title)).join('') : '') +
     (res.length ? `<h4>Resolved</h4>` + byDisc(res, () => '✓') : '');
 }
@@ -415,6 +439,7 @@ document.addEventListener('shown.bs.collapse', e => {
 });
 document.addEventListener('hidden.bs.collapse', e => openSet.delete(e.target.dataset.id));
 document.addEventListener('click', e => {
+  const gt = e.target.closest('[data-gotab]'); if (gt) { e.preventDefault(); switchTo(gt.dataset.gotab); return; }
   const tb = e.target.closest('[data-tab]');
   if (tb) { switchTo(tb.dataset.tab); return; }
   const c = e.target.closest('[data-close]');
@@ -480,14 +505,15 @@ async function load(id) {
   const t = T[id];
   t.D = await fetchJ(`/t/${id}/discussion.json`, true);
   t.answers = await fetchJ(`/t/${id}/answers`, true);
+  t.jobs = await fetchJ(`/t/${id}/jobs.json`, true).catch(() => []);
   if (t.D.kind === 'general') t.notes = await fetchJ(`/t/${id}/notes`, true);
   t.frag = {};
 }
 
 async function poll() {
   try {
-    const {topics, tool, listening, doing} = await fetchJ('/api/stamps', true);
-    listen = listening || {}; doingMap = doing || {};
+    const {topics, tool, listening, doing, jobs} = await fetchJ('/api/stamps', true);
+    listen = listening || {}; doingMap = doing || {}; jobsMap = jobs || {};
     if (lastTool !== null && tool !== lastTool) { location.reload(); return; }
     lastTool = tool;
     order = Object.keys(topics).sort((a, b) => (b === 'general') - (a === 'general'));  // General first
@@ -501,7 +527,7 @@ async function poll() {
       cur = [pathTopic, saved].find(x => x && T[x]) || order.find(id => turn(T[id])) || order[0];
       curChanged = true;
     }
-    if (curChanged || (cur !== 'general' && T.general && topics.general !== lastGeneral)) await render(); else { tabs(); listenLine(); }
+    if (curChanged || (cur !== 'general' && T.general && topics.general !== lastGeneral)) await render(); else { tabs(); jobsBar(); listenLine(); }
     lastGeneral = topics.general;
   } catch (e) { $('state').textContent = 'Server not reachable; retrying…'; $('state').className = 'state wait'; }
   setTimeout(poll, 2000);
