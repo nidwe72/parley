@@ -428,7 +428,7 @@ def cli(cmd, args):
     elif cmd == "reply":  # <t> <id> <round> <html>
         f = TOPICS / args[0] / "questions" / f"{args[1]}.html"
         with f.open("a") as h:
-            h.write(f'<div class="reply"><b>Answer to your note (round {args[2]})</b>{args[3]}</div>')
+            h.write(f'<div class="reply" data-round="{int(args[2])}"><b>Answer to your note (round {args[2]})</b>{args[3]}</div>')
     elif cmd == "round":
         d, j = _load(args[0])
         j["round"] += 1

@@ -131,7 +131,7 @@ fieldset:disabled .opt{opacity:.7;cursor:default}
 #side-list a.active{background:var(--acc2);font-weight:700}
 .flash{outline:3px solid var(--acc);outline-offset:4px;border-radius:6px;transition:outline-color 1s}
 .reply{border-left:4px solid var(--ok);background:light-dark(#eef7f1,#14261b);padding:10px 14px;border-radius:0 8px 8px 0;margin:12px 0}
-.reply b:first-child{display:block;margin-bottom:4px}
+.reply>b:first-child{display:block;margin-bottom:4px}
 
 .tabs{display:flex;flex-wrap:wrap;gap:6px;padding:10px max(5vw,16px) 0;background:var(--bg);border-bottom:2px solid var(--ink);position:sticky;top:0;z-index:9}
 @media(max-width:1149px){.tabs{top:56px}}
@@ -205,3 +205,6 @@ details[open] > summary .sx{display:none}
 .new.chg,.nw.chg{background:#2f5f9e}
 tr.dec-new td{background:light-dark(#fff4d6,#3a2f12)}
 tr.dec-new td:first-child{box-shadow:inset 4px 0 0 #d99a00}
+
+/* PG6 (G11): Claude's answer under your note of that round */
+.hist .reply{margin:8px 0 2px 18px}

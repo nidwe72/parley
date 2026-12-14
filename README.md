@@ -140,6 +140,12 @@ answers, then `wait` again. Do not re-read fragments you do not need.
   it sent. A redraw keeps focus, cursor and scroll position.
 - The server refuses (409) a send for a round that is not the current one
   or was already sent, so a stale page never overwrites earlier answers.
+- **Answers as a chat** (PG6: G11): `parley.sh reply <t> <id> <round>`
+  appends an answer box marked with its round (`data-round`; older boxes
+  are matched by "round n" in their title). The page shows each box under
+  "Earlier rounds" (or "Your answers") right after your note of that
+  round, titled "Claude": note, answer, round by round. A box whose
+  round has no note stays in the question text.
 - **Kept choice** (PG2: K1, R4): a question that stays open starts the
   next round with the choice last *sent* for it, if it was sent without
   "Decided" (read from `answers/`, so it works in any browser). A line

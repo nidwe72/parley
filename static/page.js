@@ -117,7 +117,7 @@ function migrateMarks() {
 let hashes = {}, fresh = new Map();   // id -> mark text ('new', 'changed', 'n new')
 function item(id, head, body, open, content, mark) {
   const show = open || openSet.has(id);
-  const h = hash(content ?? body), seen = seenGet(), op = openedGet();
+  const h = hash(String(content ?? body).replace(/\.svg\?[^"']*/g, '.svg')), seen = seenGet(), op = openedGet();   // the diagram cache key (topic stamp) is not content
   hashes[id] = h;
   if (show) markOpened(id, h);
   else if (mark !== undefined) { if (mark) { fresh.set(id, mark); head += `<span class="new">${esc(mark)}</span>`; } }   // generated blocks bring their own mark
@@ -127,11 +127,28 @@ function item(id, head, body, open, content, mark) {
 <div id="c-${id}" class="accordion-collapse collapse${show ? ' show' : ''}" data-id="${id}"><div class="accordion-body"><button type="button" class="closer" data-close="${id}" title="Close" aria-label="Close this section"></button>${body}</div></div></div>`;
 }
 
-function pastAnswers(q) {
+function pastAnswers(q, by = {}, used = new Set()) {
   return T[cur].answers.filter(a => a.answers && a.answers[q.id]).map(a => {
     const x = a.answers[q.id], o = (q.options || []).find(o => o.v === x.choice);
-    return `<div class="hist">Round ${a.round}: <b>${esc(x.choice === '?' ? 'still unclear' : (o ? o.v + ' · ' + o.label : x.choice || 'no choice, note only'))}</b>${x.choice && x.decided === false ? ' <span class="tag">not decided yet</span>' : ''}${x.note ? `<div style="white-space:pre-wrap">${esc(x.note)}</div>` : ''}</div>`;
+    const mine = x.note && by[a.round] ? (used.add(String(a.round)), by[a.round].join('')) : '';
+    return `<div class="hist">Round ${a.round}: <b>${esc(x.choice === '?' ? 'still unclear' : (o ? o.v + ' · ' + o.label : x.choice || 'no choice, note only'))}</b>${x.choice && x.decided === false ? ' <span class="tag">not decided yet</span>' : ''}${x.note ? `<div style="white-space:pre-wrap">${esc(x.note)}</div>` : ''}${mine}</div>`;
   }).join('');
+}
+// PG6 (G11): Claude's answer boxes ("Answer to your note (round n)", appended to the question
+// by `parley.sh reply`) are shown under your note of that round, like a chat. A box whose
+// round has no note stays in the question text.
+function thread(q, f) {
+  const t = document.createElement('template'); t.innerHTML = f;
+  const by = {};
+  t.content.querySelectorAll('.reply').forEach(r => {
+    const n = r.dataset.round || (r.querySelector('b')?.textContent.match(/round (\d+)/) || [])[1];
+    if (!n) return;
+    const b = r.querySelector('b'); if (b && /^Answer to your note/.test(b.textContent)) b.textContent = 'Claude';
+    (by[n] ||= []).push(r.outerHTML); r.remove();
+  });
+  const used = new Set(), hist = pastAnswers(q, by, used);
+  const left = Object.entries(by).filter(([n]) => !used.has(n)).flatMap(([, v]) => v).join('');
+  return {text: t.innerHTML + left, hist};
 }
 
 // round 44: an option can be unchecked (click it again, or "clear"); a question is
@@ -222,7 +239,7 @@ async function renderNow() {
 
   $('open').innerHTML = await grouped(open, async q => { const f = await withBlocks(await fragment('questions', q.id)); return item(q.id,
     `<span class="qn">${esc(q.id.toUpperCase())}</span>${esc(q.title)}${q._reopen || q.reopened ? '<span class="tag reo">reopened</span>' : ''}<span class="st tag${qState(q.id) === 'decided' ? ' ok' : ''}" id="st-${q.id}">${qState(q.id)}</span>`,
-    f + reopenInfo(q, sent) + (pastAnswers(q) ? `<h3>Earlier rounds</h3>${pastAnswers(q)}` : '') +
+    (th => th.text + reopenInfo(q, sent) + (th.hist ? `<h3>Earlier rounds</h3>${th.hist}` : ''))(thread(q, f)) +
     `<div class="answer"><b>Your answer</b><div class="opts">${opts(q, sent)}</div>${decidedBox(q, sent)}
      <label class="form-label small2" for="n-${q.id}">Note or question to Claude</label>
      <textarea class="form-control" id="n-${q.id}" data-q="${q.id}" placeholder="Optional">${esc(draft[q.id]?.note || '')}</textarea></div>`,
@@ -231,7 +248,7 @@ async function renderNow() {
 
   $('res').innerHTML = await grouped(res, async q => { const f = await withBlocks(await fragment('questions', q.id)); return item(q.id,
     `<span class="qn">${esc(q.id.toUpperCase())}</span>${esc(q.title)}<span class="res-line">✓ ${esc(q.decision || 'resolved')}</span>`,
-    f + reopenInfo(q, sent) + `<h3>Your answers</h3>${pastAnswers(q) || '<p class="small2">Decided before this tool.</p>'}` + reopenBtn(q, sent), false, f); });
+    (th => th.text + reopenInfo(q, sent) + `<h3>Your answers</h3>${th.hist || '<p class="small2">Decided before this tool.</p>'}`)(thread(q, f)) + reopenBtn(q, sent), false, f); });
   $('res-sec').hidden = !res.length;
 
   side(open, res, sent, ovs);
