@@ -8,7 +8,7 @@ specification and is updated in the same step as every change to the tool.
 
 **Location** (user, 2026-12-14, rounds 27–30): its own app in
 `~/development/parley/`, a cross-cutting tool for all projects (it started
-as `cyrodracs/discuss/`). Local git repository, no remote yet. The
+as `cyrodracs/discuss/`). Git: public at github.com/nidwe72/parley (round 41). The
 discussions of a project live in `projects/<project>/<topic>/` (not in
 git: working material; decisions go into the project's specs).
 `PARLEY_PROJECT` (default `cyrodracs`) selects the project; one project
