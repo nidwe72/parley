@@ -1,0 +1,6 @@
+projects/
+backups/
+server.log
+*.tmp
+__pycache__/
+tools/*.jar

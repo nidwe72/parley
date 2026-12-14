@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Discussion</title>
+<link href="/static/vendor/bootstrap.min.css" rel="stylesheet">
+<link href="/static/page.css" rel="stylesheet">
+<script>{const r=document.documentElement;const s=()=>r.setAttribute('data-bs-theme',matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');s();matchMedia('(prefers-color-scheme: dark)').addEventListener('change',s)}</script>
+</head>
+<body>
+<nav id="side" aria-label="Contents">
+<div class="side-btns"><button class="btn btn-out btn-sm" id="collapse-all" type="button">Collapse all</button><button class="btn btn-out btn-sm" id="expand-open" type="button">Open questions</button><button class="btn btn-out btn-sm" id="mark-read" type="button">Mark all read</button></div>
+<div id="side-list"></div>
+</nav>
+<nav id="tabs" class="tabs" aria-label="Topics"></nav>
+<section class="band" style="border-bottom:3px solid var(--ink)">
+<div class="wrap">
+<span class="tag" id="rtag">Discussion</span>
+<h1 class="mt-2" id="title">Loading…</h1>
+<div id="intro" class="lead2"></div>
+<div class="d-flex flex-wrap align-items-center gap-3 mt-3">
+<span class="state" id="state"></span>
+<span class="listen" id="listen"></span>
+<div class="prog flex-grow-1" style="max-width:360px"><div id="progbar" style="width:0%"></div></div>
+<span id="progtxt" class="small2"></span>
+</div>
+</div>
+</section>
+
+<section class="band" id="ov-sec" hidden>
+<div class="wrap">
+<div class="sec-h"><h2>Where we stand</h2><span class="small2">The design as decided so far, in one place.</span></div>
+<div class="accordion mt-2" id="ov"></div>
+</div>
+</section>
+
+<section class="band" id="bg-sec">
+<div class="wrap">
+<div class="sec-h"><h2>Background</h2><span class="small2">Reference material for all rounds. Open what you need.</span></div>
+<div class="accordion mt-2" id="bg"></div>
+</div>
+</section>
+
+<section class="band" style="background:var(--panel);border-block:1px solid var(--line)">
+<div class="wrap">
+<div class="sec-h"><h2 id="open-h">This round</h2><span class="small2" id="open-sub"></span></div>
+<fieldset id="form">
+<div class="accordion mt-2" id="open"></div>
+<div class="mt-4" id="send-area">
+<label class="form-label" for="n-gen"><b>General note</b></label>
+<textarea class="form-control mb-3" id="n-gen" placeholder="Optional" style="max-width:760px"></textarea>
+<button class="btn btn-acc" id="send" type="button">Send answers to Claude</button>
+<span id="sendmsg" class="small2 ms-2" role="status"></span>
+</div>
+</fieldset>
+</div>
+</section>
+
+<section class="band" id="res-sec">
+<div class="wrap">
+<div class="sec-h"><h2>Resolved</h2><span class="small2">Decided questions, kept with their explanation and your answers.</span></div>
+<div class="accordion mt-2" id="res"></div>
+</div>
+</section>
+
+<script src="/static/vendor/bootstrap.bundle.min.js"></script>
+<script src="/static/page.js"></script>
+</body>
+</html>

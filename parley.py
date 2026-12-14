@@ -1,0 +1,402 @@
+#!/usr/bin/env python3
+"""parley: local discussion server (see README.md).
+
+Serves the page template (static/) and one folder per topic (topics/<topic>/),
+receives answers (POST) into topics/<topic>/answers/round-<n>.json.
+Bound to 127.0.0.1 only. Standard library only.
+"""
+import json
+import os
+import re
+import sys
+import time
+from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+STATIC = ROOT / "static"
+PROJECT = os.environ.get("PARLEY_PROJECT", "cyrodracs")  # one project per server for now (P1)
+TOPICS = ROOT / "projects" / PROJECT
+PORT = int(os.environ.get("PARLEY_PORT", os.environ.get("DISCUSS_PORT", "8765")))
+TOPIC_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
+TYPES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
+         ".js": "text/javascript; charset=utf-8", ".json": "application/json; charset=utf-8",
+         ".png": "image/png", ".svg": "image/svg+xml", ".tree": "text/plain; charset=utf-8"}
+HOSTS = {f"127.0.0.1:{PORT}", f"localhost:{PORT}"}
+ORIGINS = {"http://" + h for h in HOSTS}
+last_seen = {}  # topic -> time of the page's last poll
+
+
+def topic_dirs():
+    """Real topic folders, sorted; symlinks (old names) are left out."""
+    if not TOPICS.exists():
+        return []
+    return sorted(p for p in TOPICS.iterdir() if p.is_dir() and not p.is_symlink())
+
+
+def stamp(folder: Path) -> float:
+    """Latest modification time of anything in the topic folder (dotfiles left out)."""
+    m = 0.0
+    for p in folder.rglob("*"):
+        if p.name.startswith(".") or p.suffix == ".tmp":
+            continue
+        try:
+            m = max(m, p.stat().st_mtime)
+        except OSError:  # renamed while we looked
+            pass
+    return m
+
+
+def read_notes(d: Path):
+    out = []
+    for f in sorted((d / "notes").glob("*.json"), reverse=True):
+        try:
+            n = json.loads(f.read_text())
+        except ValueError:
+            continue
+        r = f.with_suffix(".reply.html")
+        n["reply"] = r.read_text() if r.exists() else ""
+        n["taken"] = f.with_suffix(".taken").exists()
+        out.append(n)
+    return out
+
+
+def listening(folder: Path) -> str:
+    """'wait' while a `parley.sh wait` for this topic runs (topics/<t>/.listener holds its pid),
+    'busy' for 3 h after it received answers (Claude works on them), '' otherwise."""
+    try:
+        w = (folder / ".listener").read_text().split()
+        if w[0] == "got":  # K1: the working sign comes only from .doing
+            return ""
+        return "wait" if "parley.sh" in Path(f"/proc/{int(w[0])}/cmdline").read_bytes().decode(errors="replace") else ""
+    except (OSError, ValueError, IndexError):
+        return ""
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *a):  # quiet
+        pass
+
+    def send(self, code, body=b"", ctype="text/plain; charset=utf-8"):
+        if isinstance(body, str):
+            body = body.encode()
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def file(self, base: Path, rel: str):
+        p = (base / rel).resolve()
+        if base.resolve() not in p.parents or not p.is_file():
+            return self.send(404, "not found")
+        self.send(200, p.read_bytes(), TYPES.get(p.suffix, "application/octet-stream"))
+
+    def topic(self, name):
+        if not TOPIC_RE.match(name):
+            return None
+        d = TOPICS / name
+        return d if d.is_dir() else None
+
+    def host_ok(self):
+        """Only requests addressed to this server by name (guards against DNS rebinding)."""
+        if self.headers.get("Host") in HOSTS:
+            return True
+        self.send(403, "bad host")
+        return False
+
+    def do_GET(self):
+        if not self.host_ok():
+            return
+        parts = self.path.split("?")[0].strip("/").split("/")
+        if parts == [""]:
+            return self.file(STATIC, "page.html")
+        if parts == ["api", "topics"]:
+            out = []
+            for p in topic_dirs():
+                try:
+                    out.append({"id": p.name, "title": json.loads((p / "discussion.json").read_text()).get("title", p.name)})
+                except (OSError, ValueError):
+                    out.append({"id": p.name, "title": p.name})
+            return self.send(200, json.dumps(out), TYPES[".json"])
+        if parts == ["api", "stamps"]:
+            now = time.time()
+            out, lis, doing = {}, {}, {}
+            for p in topic_dirs():
+                last_seen[p.name] = now
+                out[p.name] = stamp(p)
+                lis[p.name] = listening(p)
+                try:  # what Claude does now (fresh for 3 h), shown whatever the wait state
+                    f = p / ".doing"
+                    doing[p.name] = f.read_text().strip() if time.time() - f.stat().st_mtime < 3 * 3600 else ""
+                except OSError:
+                    doing[p.name] = ""
+            return self.send(200, json.dumps({"topics": out, "listening": lis, "doing": doing, "tool": stamp(STATIC)}), TYPES[".json"])
+        if parts[0] == "static" and len(parts) > 1:
+            return self.file(STATIC, "/".join(parts[1:]))
+        if parts[0] == "api" and len(parts) == 3 and parts[1] == "seen":
+            t = last_seen.get(parts[2])
+            return self.send(200, json.dumps({"age": None if t is None else time.time() - t}), TYPES[".json"])
+        if parts[0] == "t" and len(parts) >= 2:
+            d = self.topic(parts[1])
+            if d is None:
+                return self.send(404, "no such topic")
+            rest = "/".join(parts[2:])
+            if rest == "":
+                return self.file(STATIC, "page.html")
+            if rest == "stamp":
+                last_seen[parts[1]] = time.time()
+                return self.send(200, json.dumps({"stamp": stamp(d), "tool": stamp(STATIC)}), TYPES[".json"])
+            if rest == "notes":  # General tab: every note with Claude's answer, newest first
+                return self.send(200, json.dumps(read_notes(d)), TYPES[".json"])
+            if rest == "answers":
+                out = []
+                for f in sorted((d / "answers").glob("round-*.json")):
+                    try:
+                        out.append(json.loads(f.read_text()))
+                    except ValueError:
+                        pass
+                return self.send(200, json.dumps(out), TYPES[".json"])
+            return self.file(d, rest)
+        self.send(404, "not found")
+
+    def post_note(self, name):
+        """General tab: a note is never locked; each one is its own file."""
+        d = self.topic(name)
+        try:
+            n = int(self.headers.get("Content-Length", "0"))
+            data = json.loads(self.rfile.read(n)) if 0 < n <= 200_000 else None
+            text, about = str(data["text"]).strip(), data.get("about") or ["btw"]
+            about = [str(a) for a in (about if isinstance(about, list) else [about])][:20]
+        except (ValueError, KeyError, TypeError):
+            return self.send(400, "bad request")
+        if d is None or not text:
+            return self.send(400, "bad request")
+        (d / "notes").mkdir(exist_ok=True)
+        nid = time.strftime("%Y%m%d-%H%M%S") + f"-{int(time.time() * 1000) % 1000:03d}"
+        tmp = d / "notes" / f"{nid}.tmp"
+        tmp.write_text(json.dumps({"id": nid, "about": about, "text": text, "sent": time.strftime("%Y-%m-%d %H:%M:%S")}, ensure_ascii=False, indent=2))
+        tmp.replace(d / "notes" / f"{nid}.json")
+        self.send(200, json.dumps({"ok": True, "id": nid}), TYPES[".json"])
+
+    def do_POST(self):
+        # Only the page itself may send: another web page in any browser could otherwise
+        # post "answers" that the waiting Claude session would take for the user's words.
+        if not self.host_ok():
+            return
+        if self.headers.get("Origin") not in ORIGINS or not (self.headers.get("Content-Type") or "").startswith("application/json"):
+            return self.send(403, "forbidden origin")
+        parts = self.path.strip("/").split("/")
+        if len(parts) == 3 and parts[0] == "t" and parts[2] == "notes":
+            return self.post_note(parts[1])
+        if parts == ["t", "work", "stop"]:  # K3: stop the Work run after the current phase
+            (TOPICS / "work" / "stop-requested").write_text(time.strftime("%Y-%m-%d %H:%M:%S"))
+            return self.send(200, json.dumps({"ok": True}), TYPES[".json"])
+        if len(parts) != 3 or parts[0] != "t" or parts[2] != "answers":
+            return self.send(404, "not found")
+        d = self.topic(parts[1])
+        try:
+            n = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            n = 0
+        if d is None or n <= 0 or n > 1_000_000:
+            return self.send(400, "bad request")
+        try:
+            data = json.loads(self.rfile.read(n))
+            rnd = int(data["round"])
+        except (ValueError, KeyError, TypeError):
+            return self.send(400, "bad json")
+        try:
+            current = int(json.loads((d / "discussion.json").read_text())["round"])
+        except (OSError, ValueError, KeyError, TypeError):
+            current = None
+        target = d / "answers" / f"round-{rnd}.json"
+        if rnd != current or target.exists():   # stale page or second send: never overwrite answers
+            return self.send(409, "round already sent or not current")
+        data["sent"] = time.strftime("%Y-%m-%d %H:%M:%S")
+        (d / "answers").mkdir(exist_ok=True)
+        tmp = target.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False))
+        tmp.replace(target)  # atomic: a waiting reader never sees half a file
+        self.send(200, json.dumps({"ok": True, "file": str(target.relative_to(ROOT))}), TYPES[".json"])
+
+
+# ---- small commands for Claude (parley.sh status|compact|resolve|reply|round|check) ----
+
+def _load(t):
+    d = TOPICS / t
+    return d, json.loads((d / "discussion.json").read_text())
+
+
+def _save(d, j):
+    tmp = d / "discussion.json.tmp"
+    tmp.write_text(json.dumps(j, indent=2, ensure_ascii=False) + "\n")
+    tmp.replace(d / "discussion.json")
+
+
+def compact(t, f):
+    """Answers of one round in a few lines: `D1 = A (Do now) · note: …`."""
+    _, j = _load(t)
+    qs = {q["id"]: q for q in j["questions"]}
+    a = json.loads(Path(f).read_text())
+    out = [f"{t} round {a.get('round')} sent {a.get('sent')}"]
+    for qid, x in a.get("answers", {}).items():
+        o = next((o for o in qs.get(qid, {}).get("options", []) if o["v"] == x.get("choice")), None)
+        c = x.get("choice") or "no choice"
+        out.append(f"{qid.upper()} = {c}" + (f" ({o['label']})" if o else "") + (f" · note: {x['note']}" if x.get("note") else ""))
+    if a.get("start"):
+        out.append("START phases: " + ", ".join(a["start"]))
+    if a.get("commit"):
+        out.append("COMMIT phases: " + ", ".join(a["commit"]))
+    if a.get("general"):
+        out.append("general: " + a["general"])
+    return "\n".join(out)
+
+
+def _find(items, key, what):
+    for x in items:
+        if x["id"] == key:
+            return x
+    sys.exit(f"parley: no {what} '{key}'")
+
+
+def cli(cmd, args):
+    if cmd == "compact":
+        print(compact(args[0], args[1]))
+    elif cmd == "status":
+        d, j = _load(args[0])
+        print(f"{args[0]}: {j.get('title')} · round {j['round']} · " +
+              ("sent" if (d / "answers" / f"round-{j['round']}.json").exists() else "not sent yet") +
+              (" · a session is listening" if listening(d) else " · nobody listening"))
+        if j.get("next"):
+            print("next: " + j["next"])
+        if j.get("kind") == "general":
+            for n in reversed(read_notes(d)):
+                if not n["reply"]:
+                    print(f"  note {n['id']} ({'taken' if n['taken'] else 'new'}) about {n['about']}: {n['text'][:100]}")
+        if j.get("kind") == "work":
+            for p in j.get("phases", []):
+                if p.get("state") != "done":
+                    st = p.get("steps", [])
+                    print(f"  {p['id']}: {p.get('state')} {sum(s['done'] for s in st)}/{len(st)} · {p['title']}")
+        for q in j["questions"]:
+            if q.get("state") != "resolved":
+                print(f"  open {q['id'].upper()}: {q['title']}")
+        last = sorted((d / "answers").glob("round-*.json"), key=lambda p: int(p.stem.split("-")[1]))
+        if last:
+            print("latest answers:\n" + compact(args[0], last[-1]))
+    elif cmd == "resolve":  # <t> <id[,id…]> <decision> [spec]
+        d, j = _load(args[0])
+        for extra in args[1].split(",")[1:]:
+            _find(j["questions"], extra, "question").update(state="resolved", decision=args[2], **({"spec": args[3]} if len(args) > 3 else {}))
+        q = _find(j["questions"], args[1].split(",")[0], "question")
+        q.update(state="resolved", decision=args[2])
+        if len(args) > 3:
+            q["spec"] = args[3]
+        _save(d, j)
+    elif cmd == "reply":  # <t> <id> <round> <html>
+        f = TOPICS / args[0] / "questions" / f"{args[1]}.html"
+        with f.open("a") as h:
+            h.write(f'<div class="reply"><b>Answer to your note (round {args[2]})</b>{args[3]}</div>')
+    elif cmd == "round":
+        d, j = _load(args[0])
+        j["round"] += 1
+        _save(d, j)
+        (d / ".doing").unlink(missing_ok=True)  # K1: the working sign ends with the next round
+        print(j["round"])
+    elif cmd == "newnotes":  # <t>: print notes not yet taken, mark them taken; exit 1 if none
+        d = TOPICS / args[0]
+        new = [n for n in reversed(read_notes(d)) if not n["taken"]]
+        for n in new:
+            (d / "notes" / f"{n['id']}.taken").write_text("")
+            ab = n["about"] if isinstance(n["about"], list) else [n["about"]]
+            print(f"note {n['id']} · about: {', '.join(ab)}\n{n['text']}\n")
+        sys.exit(0 if new else 1)
+    elif cmd == "answer":  # <t> <note id> <html>: Claude's answer under a note
+        (TOPICS / args[0] / "notes" / f"{args[1]}.reply.html").write_text(args[2])
+    elif cmd == "doing":  # <t> <text>: what Claude is doing now; "" clears it
+        f = TOPICS / args[0] / ".doing"
+        f.write_text(args[1]) if args[1].strip() else f.unlink(missing_ok=True)
+    elif cmd == "phase":  # work topic: <id> state <s> [current] | current <text> | step <n> | check <name> <result> | report <html>
+        d, j = _load("work")
+        ph = _find(j["phases"], args[0], "phase")
+        what = args[1]
+        if what == "state":
+            ph["state"] = args[2]
+            if len(args) > 3:
+                ph["current"] = args[3]
+        elif what == "current":
+            ph["current"] = args[2]
+        elif what == "step":
+            st = ph.get("steps") or []
+            if not 1 <= int(args[2]) <= len(st):
+                sys.exit(f"parley: {args[0]} has {len(st)} steps")
+            st[int(args[2]) - 1]["done"] = True
+        elif what == "show":
+            print(json.dumps(ph, indent=1, ensure_ascii=False))
+            return
+        elif what == "steps":  # replace the checklist: remaining args are the step texts
+            ph["steps"] = [{"t": t, "done": False} for t in args[2:]]
+        elif what == "check":
+            ph.setdefault("checks", {})[args[2]] = args[3]
+        elif what == "committed":
+            ph["committed"] = True
+        elif what == "report":
+            ph["report"] = args[2]
+        _save(d, j)
+    elif cmd == "uml":  # <t> <id>: render blocks/<id>.puml to blocks/<id>.svg (PlantUML jar of the docs repo)
+        import subprocess
+        src = TOPICS / args[0] / "blocks" / f"{args[1]}.puml"
+        jar = Path(os.environ.get("PARLEY_PLANTUML", ROOT / "tools" / "plantuml.jar"))
+        r = subprocess.run(["java", "-Djava.awt.headless=true", "-jar", str(jar), "-tsvg", "-charset", "UTF-8", str(src)], capture_output=True, text=True)
+        if r.returncode:
+            sys.exit("parley: plantuml failed\n" + r.stdout + r.stderr)
+        print(src.with_suffix(".svg"))
+    elif cmd == "stopped":  # work: exit 0 (and clear) if the user asked to stop after this phase
+        f = TOPICS / "work" / "stop-requested"
+        if f.exists():
+            f.unlink()
+            print("stop requested")
+            sys.exit(0)
+        sys.exit(1)
+    elif cmd == "ask":  # <t> <id> <disc|-> <title> A="label|desc" B*="…" (* = recommended)
+        d, j = _load(args[0])
+        opts = []
+        for a in args[4:]:
+            k, _, v = a.partition("=")
+            lab, _, desc = v.partition("|")
+            o = {"v": k.rstrip("*"), "label": lab}
+            if desc:
+                o["desc"] = desc
+            if k.endswith("*"):
+                o["rec"] = True
+            opts.append(o)
+        q = {"id": args[1], "title": args[3], "state": "open", "options": opts}
+        if args[2] != "-":
+            q["disc"] = args[2]
+        j["questions"] = [x for x in j["questions"] if x["id"] != args[1]]
+        j["questions"].insert(sum(1 for x in j["questions"] if x.get("state") != "resolved"), q)
+        _save(d, j)
+    elif cmd == "set":  # <t> intro|next|title <text>
+        d, j = _load(args[0])
+        j[args[1]] = args[2]
+        _save(d, j)
+    elif cmd == "check":  # resolved questions without a spec reference
+        _, j = _load(args[0])
+        miss = [q["id"] for q in j["questions"] if q.get("state") == "resolved" and not q.get("spec")]
+        print("all decisions recorded" if not miss else "no spec recorded: " + ", ".join(miss))
+        sys.exit(1 if miss else 0)
+    else:
+        sys.exit(f"unknown command {cmd}")
+
+
+if __name__ == "__main__":
+    if len(sys.argv) > 1:
+        cli(sys.argv[1], sys.argv[2:])
+        sys.exit(0)
+    TOPICS.mkdir(exist_ok=True)
+    try:
+        ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
+    except OSError as e:
+        sys.exit(f"parley: cannot listen on 127.0.0.1:{PORT}: {e}")
