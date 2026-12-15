@@ -36,8 +36,11 @@ parley/parley.sh set <t> intro|next|title "<text>"   # without rewriting discuss
 parley/parley.sh stopped               # Work run: did the user ask to stop? (exit 0 = yes)
 parley/parley.sh wait general [hours]     # General tab: returns new notes
 parley/parley.sh answer general <id> "<html>"
-parley/parley.sh phase <id> state|current|steps|step|check|report|committed|show …
+parley/parley.sh thread-answer <t> <key> "<html>"   # micro chat: <round>-<n> / now… (remarks), note-<round>, gnote-<note id> (PG20)
+parley/parley.sh rewrite <t> n-<round>|gn-<note id>|<chat key>:answer|<chat key>:<i> "<html>"   # rewrite a note answer or chat reply (PG22)
+parley/parley.sh phase <id> state|current|steps|step|check|report|committed|pushed|show …
 parley/parley.sh job <t> start <id> "<title>" | done <id> ["<html>"] | fail <id> ["<why>"]   # background jobs
+parley/parley.sh service start <name> "<text>" | stop <name> | list   # app servers Claude runs (jobs line, PG19)
 parley/parley.sh noteanswer <t> <round> "<html>"   # answer the note sent with a round
 parley/parley.sh close <t> [--force] | reopen <t>   # archive a finished topic / bring it back
 parley/parley.sh uml <t> <id>      # render blocks/<id>.puml to SVG
@@ -57,12 +60,14 @@ answers, then `wait` again. Do not re-read fragments you do not need.
   `localhost:<port>` (Host check); a send (POST) is accepted only from the
   page itself (Origin check, JSON). Otherwise any web page in any browser
   could post "answers" that Claude would take for the user's words.
-  Bootstrap is served from `static/vendor/`; no internet needed.
+  Bootstrap and Font Awesome 4.7 (`static/vendor/font-awesome/`: css, fonts, `LICENSE.txt`;
+  fonts SIL OFL 1.1, css MIT; copied from the Debian package fonts-font-awesome, only the
+  font paths in the css changed, PG23) are served from `static/vendor/`; no internet needed.
 - Endpoints: `/` and `/t/<topic>/` (the page; a closed or unknown topic
   redirects to `/`), `/static/…`, `/api/topics`, `/api/seen/<t>` (age of
   the last poll, for `open`), `/api/stamps` (`topics`: change stamps,
   `tool`: stamp of `static/`, `listening`, `doing`, `jobs`: running jobs
-  per topic), `/t/<topic>/<file>`, `/t/<topic>/stamp`,
+  per topic, `services`: registered app servers, PG19), `/t/<topic>/<file>`, `/t/<topic>/stamp`,
   `/t/<topic>/answers` (GET all rounds incl. Claude's note answer, POST one
   round), `/t/<topic>/notes` (GET/POST; used by General),
   `POST /t/work/stop`, `/t/<topic>/reopen` (POST, PG2) and `/t/<topic>/reopens` (GET). `archive` is never a topic.
@@ -92,9 +97,10 @@ answers, then `wait` again. Do not re-read fragments you do not need.
 - **Each tab remembers** its open sections and scroll position while the
   page is open (G3): switching away and back returns to the same place
   (a `#topic:anchor` link jumps to the anchor instead). Only on a tab's
-  first visit does the first overview block open by itself. Diagram
-  images are keyed by the topic's stamp, so a redraw does not reload them
-  and shift the page.
+  first visit does the first overview block open by itself (and then stays
+  open until you close it, PG22b). Diagram images are keyed by the topic's
+  stamp; a redrawn image keeps its old height until it is loaded (PG22b).
+- **Every redraw keeps the place** (PG22b, G55 A); see "Keeping the place" below.
 - **Floating Send and Note** (G9, G10): two buttons stacked in the right
   margin, on every topic tab and in Work until sent. "➤ Send" (badge:
   answered / open questions; in Work "▶ Start" with the number selected)
@@ -148,6 +154,20 @@ answers, then `wait` again. Do not re-read fragments you do not need.
   "depends on K6" (a link to K6 that does not toggle the question). When
   the user picks the built-in option, Claude derives the answer once K6 is
   decided and resolves it as "follows K6: …". `status` prints "(depends on K6)".
+- **"Just so you know"** (PG14: G28 A): a third mode in every remark box,
+  next to "Answer me" and "Change the text" (no ⚡ button). For remarks that
+  need no answer, e.g. "I approve this section". `wait` prints `remark 1 [just
+  so you know: …]`; Claude acts on it, opens no chat, changes no text, and
+  marks it with `parley.sh remark-noted <t> <round> <n[,m,…]>`: the remark
+  then shows "✓ noted by Claude" (stored in `answers/remarks-<round>.json` as
+  `{covers, noted: true}`). Its ⚡ button reads "Send now": `wait` prints `NOTE NOW
+  <key> …`, and Claude marks it with `parley.sh remark-noted <t> <key>`.
+- **A note on a whole section** (PG14: G26 A): "✎ note" in each section's
+  title bar and "✎ note on this section" at its end open a remark without a
+  quote (`quote: ""`), about the whole section. Its box sits at the end of
+  the section, tagged "whole section"; otherwise it works like any remark
+  (Answer now, Change the text, threads). `wait` prints `>>> (whole
+  section)` in place of the quote. Not offered once the round is sent.
 - **Remarks on selected sentences** (PG9: G15, G17): select at least 3
   characters in any block or question text (not in the answer form); a
   "💬 Remark" button appears above the selection. A remark stores the
@@ -192,7 +212,9 @@ answers, then `wait` again. Do not re-read fragments you do not need.
   The draft remark's ⚡ button follows its choice: "⚡ Answer now" or "⚡
   Change the text now" (`remark.mode`); `wait` prints ANSWER NOW or FOLD
   NOW. Claude answers either with `remark-fold <t> <key> "<text>"`; for an
-  answer the box shows the text as Claude's reply (no ✎).
+  answer the box shows the text as Claude's reply (no ✎), rendered as HTML
+  (PG21, G52 A: answers to "Answer now" are HTML); the "what" of a text change
+  stays plain, escaped text after ✎.
 - **Folded-in markers jump and go** (PG12: G22 D): when a fold appears that
   this browser has not seen, the page opens its section, scrolls to the
   changed passage (or the no-change box) and highlights it with a soft yellow that fades out in about 4 s (no border); the ✎ hover works
@@ -298,12 +320,12 @@ policy still applies to every `parley.sh herald`).
 
 "herald on/off" in the chat = `parley.sh settings herald on|off` (R1).
 
-**Answers in General ring by themselves** (PG7: G13): `parley.sh answer
-general <note> <html>` sends "General: Claude answered your note about
-<topic title>" as kind *need* (through the policy) and marks the turn as
-labelled. For 3 minutes after that, a `herald --kind need|info` is not
-sent again ("a General answer already rang"); *done* still rings. Marker:
-`.herald-answer` (git-ignored).
+**Answers in General ring once per turn** (PG7: G13; changed by PG14: G25 A): `parley.sh
+answer general <note> <html>` does not ring by itself. It stores "General: Claude answered your
+note about <topic title>" in `.herald-answer` (git-ignored). Claude's end-of-turn `herald` then
+rings its own sentence and drops the stored one, because it says more. Only if the end-of-turn
+kind does not ring under the policy (e.g. *quiet*) does the stored sentence ring, as kind *need*.
+A stored sentence older than 15 minutes is dropped.
 
 ## The Work tab (implementation)
 
@@ -311,8 +333,12 @@ Decided 2026-12-14 (round 17, W1–W4): `projects/<project>/work/` (`"kind": "wo
 lists **all implementation phases of all topics** in the order they must
 run, each with `id`, `topic`, `title`, `deps`, `size`, `state` (`planned`
 = plan not approved yet, `approved`, `queued`, `running`, `done`,
-`failed`, `needs` = needs the user) and, while worked on, `steps`,
-`current`, `checks`, `report`.
+`failed`, `needs` = needs the user, `waiting` = waits for the user, PG15) and, while worked on, `steps`,
+`current`, `checks`, `report`. Optional fields (PG15; a phase without them works as before):
+`wait` ({reason, topic, q}), `by_claude`, `findings` + `findings_file`, `commit_rule`, `commits`
+([{repo, hash}]), `pushed` (PG17), `started_at`, `run_since`, `real_s`, `real_partial`, `done_at`; on the Work topic
+itself `select` ({n, ids}). All `phase` commands take the Work topic's file lock (`.lock`), since
+several agents write phases at once.
 
 - The user ticks phases and presses **Start selected**: that is the
   explicit start. Ticking a phase also ticks its unfinished prerequisites
@@ -333,19 +359,117 @@ run, each with `id`, `topic`, `title`, `deps`, `size`, `state` (`planned`
   button; it writes `work/stop-requested`. Between phases Claude runs
   `parley.sh stopped` (exit 0 = stop requested, the file is cleared) and
   then stops, reports and opens the next start round.
+- **Order (PG15, G30 A)**: the open phases come first (running, then waiting for you / needs
+  you / failed, then the rest in run order); the done phases follow, newest first (by
+  `done_at`, older ones by their place in the list). The sidebar uses the same order.
+- **One list (PG16, G38 A; three parts since PG17, G39 A + G40 A)**: every phase appears once,
+  as a row in one of three parts:
+  1. **Open (n)**: every phase not done.
+  2. **Ready for commit / push (n)**, open by default: done phases that are not completed:
+     not committed ("not committed" + "commit" tick box) or committed but not pushed
+     ("committed, not pushed", the commit hashes if any, + "push" tick box).
+  3. **Completed (n) · newest first**, folded: done, committed and pushed (`pushed: true`).
+     **Old phases**: a done phase without `done_at` (finished before PG15 recorded it) counts
+     as Completed whether or not it carries `committed`, since commits and pushes were then
+     handled in the chat; a phase with `done_at` follows the rule strictly.
+
+  **By topic (PG18, G41 A)**: inside each part the phases are grouped by parley topic: a
+  foldable heading per topic with the topic's title as the tabs show it ("CW51A: fix what
+  testing found", "Discussion tool", …), a green left border and "▶ running" when one of its
+  phases runs, orange and "⏸ waiting for you" when one waits. In the Open part the heading
+  carries the topic's totals line (see "Totals and time"); in Ready / Completed it shows the
+  count. Topics come in the part's order (where their first phase comes), and within a topic
+  the part's order stays (running first in Open, newest first in Completed). A topic group is
+  open by default when the topic has a running phase or one waiting for you, and always in
+  Ready for commit / push (G44 A: its tick boxes stay visible); you can fold any
+  group, and that is kept per part + topic (`_g:<part>:<topic>` in `discuss:phopen`, part =
+  `open`, `ready`, `done`; only your own folding is stored, so a default stays a default).
+
+  The sidebar shows the same three parts, each grouped by topic (part → topic → phases; the
+  topic line links to its group). A row holds the tick box (▶ running, ⏸ waiting, ✓ +
+  "commit" or "push" box when done and not completed), id, title, state and time on one line (PG23: the
+  title is shortened with "…", state and time never; the topic is the group heading, no tag), and below it:
+  current step, progress bar, "ticked by Claude", "started by Claude on your word", waiting
+  reason + link, commit rule, "waits for". Narrow window (≤ 700 px): the time line gets its own row
+  under the title, still one line. Its **▸/▾** toggle opens a body below the row: now,
+  steps ✓/▶/○, done when, checks, report, findings, plan/real and commits (any phase, also a
+  queued or planned one). A running phase is open by default; the open/closed state of each
+  phase and of the Ready and Completed parts is kept in the browser (localStorage `discuss:phopen`,
+  `{id: 1|0, _ready: 1|0, _done: 1|0, "_g:<part>:<topic>": 1|0}`; `_done` = Completed, `_g:` = topic groups, PG18). A closed phase whose body changed since you last opened it shows
+  "changed". A link to a phase (sidebar, status strip "open in Work ›") opens its row (and
+  its part and topic group). "Collapse all" closes all rows, "Open phases" opens the open ones
+  (and their topic groups). The per-topic totals sit on the topic headings of the Open part
+  (PG18; no separate lines above the list); there is no second "Steps, progress and
+  reports" list any more.
+- **Claude ticks for you (G31 A)**: `parley.sh phase-select <id> [<id> …]` ticks phases in
+  your Work tab (with their unfinished, approved prerequisites; one that is planned, done or
+  running is refused). It writes `select: {n, ids}` into `work/discussion.json`; the page
+  merges each new `n` once into its tick draft (`draft.sel`; your own unticks stay), marks
+  the rows "ticked by Claude" and says "Claude ticked … for you: press Start". Only Start
+  starts. When you tell Claude in the chat to start, it runs
+  `parley.sh phase <id> started-by-claude ["<now>"]` (= state running + `by_claude`) or
+  `… state running "<now>" --by-claude`; the phase shows "started by Claude on your word".
+- **Waiting for you (G32 A)**: `parley.sh phase <id> waiting "<reason>" [<topic> [<question id>]]`
+  sets state `waiting` ("waiting for you", orange) with the reason and a link ("answer W4 in
+  CW51A ›", or "open <topic> ›"); the Work tab title gets an orange badge "⏸ n" while any
+  phase waits (`needs` counts too). Any other state clears the reason.
+- **Findings (G33 A)**: `parley.sh phase <id> findings <file.md>` copies the file's text into
+  the phase; its row body shows it as HTML (headings, lists, bold, italic, code, links,
+  tables; a small built-in converter, no library). Run it again after the file changed.
+- **Totals and time (G34 A, since PG23 G54 A)**: two times. **Human time** = the size text in
+  brackets ("L (5.5–6 h)", "M (3 h)", "S (30 min)", "S (½ h)"; a bare "S" has no hours).
+  **Claude time** = human estimate (midpoint of a range) × factor; factor = median of real ÷
+  human estimate over the last 12 done phases (by `done_at`) that have a real time (`real_s`,
+  not `real_partial`); 1 while there is none. It is recomputed on every redraw. A running phase:
+  claude time left = claude estimate − time running, never below 5 min. Shown everywhere as one
+  line: Font Awesome clock (`fa-clock-o`) with the subscript "claude" in its colour, bold and
+  green, first; then "(clock<sub>human</sub> …)" small and grey in brackets. Claude times are
+  rounded to 5 min ("10 min", "1 h 10 min"); clock times as "23:52" (with weekday from 18 h on).
+  Hover on any claude time: the factor, how many phases, the range of their ratios and the
+  "left" rule. Places: green strip ("≈ 15 min left · done ≈ 23:52 (human 7.5–8.5 h)"), blue line
+  ("all done ≈ 01:10" first: all running or queued phases of all topics), topic heading in the
+  Open part ("▾ title ▶ running · 7 of 12 done", then "≈ 1 h 10 min left · done ≈ 00:05 (human
+  15.5–17 h)"; working non-stop; human left counts a running phase with its open steps only),
+  phase rows (open: "≈ 10 min (human 1.5 h)"; running: "≈ … left"; done: "done 21:58" and "took
+  28 min (claude est. 15 min · human 2.5–3 h)", plus the tag "slower than claude" when the real
+  minutes exceed the shown estimate). **No time info wraps or is shortened**: times are nowrap;
+  only the text before them (titles, step text, job list) is shortened with "…" (flex,
+  min-width 0, text-overflow). Real time is recorded by
+  the CLI: the clock runs only while the state is `running` (`run_since`, `real_s`; waiting
+  pauses it); `done_at` on done. A phase that was already running before PG15 shows "≥ …"
+  (`real_partial`). The row body still shows "Plan … · real …".
+- **Commit rule (G35 A)**: each phase shows "commits itself" (`commit_rule: self`, approved
+  plan; default for topic cw51a) or "commits on your tick" (`tick`; default elsewhere);
+  `parley.sh phase <id> commit-rule self|tick` sets it. Done phases show the commits per repo
+  (`parley.sh phase <id> commits "<repo> <hash>" ["<repo> <hash>" …]`, also sets
+  `committed`), "not committed", "committed, not pushed" or "pushed" (PG17; an old phase without
+  `done_at` just "committed").
+- **Status strip (G36 A)**: in every tab, above the background-jobs line at the bottom: a
+  green strip per running phase, one line (PG23): "(fa-cog) CW51A · W5b title · step n of m ·
+  running 12 min · now · next: <id>" (the whole text links to the phase in the Work tab and is
+  shortened with "…"; next = the following phase of the Start that contains it), progress bar
+  (from 900 px on), then the times (see Totals and time); and an orange one per waiting phase
+  ("(fa-pause) CW51A · W5b waits for you · reason · answer ›", linking to the topic/question). Hidden
+  when nothing runs or waits. Background jobs stay in the jobs line below it.
 - **Commits** (W5 = A, round 18): a done phase that is not committed has a
   "commit" tick box; Start sends `"commit": [ids]` along. Ticking it is the
   user's commit command: Claude makes a local commit in each repo the
   phase touched, message from the phase report, and sets `committed:
-  true` (`parley.sh phase <id> committed`). Never a push; pushing stays a
-  chat command.
+  true` (`parley.sh phase <id> committed`). Never a push on a commit tick.
+- **Pushes** (PG17, G39 A): a done phase that is committed but not pushed has a "push" tick
+  box; Start sends `"push": [ids]` along (next to `"commit"`; the button reads "Start
+  selected (n) · commit (n) · push (n)"), and `parley.sh wait work …` prints
+  `PUSH phases: <ids>` after `COMMIT phases: …`. Ticking it is the user's push command:
+  Claude pushes the phase's commits and runs `parley.sh phase <id> pushed` (sets `pushed:
+  true`, and `committed`); the phase moves to Completed. A push asked for in the chat ends
+  the same way.
 
 **Known limits (tool review 2, 2026-12-14):** `open <t>` with a page
 already open does not switch that page to `<t>`; Start in the Work tab
 locks it until Claude runs `round work`, also when it carried only a note;
 a phase in state `needs` is set back to `approved` by Claude after the
 user's answer; "stop after this phase" exists since K3.
-Draft field names `gen`, `sel`, `commit`, `about`, `gtext` must not be
+Draft field names `gen`, `sel`, `commit`, `push`, `about`, `gtext` must not be
 used as question ids. Redraws run one after another (an older one can
 never overwrite a newer one).
 
@@ -372,6 +496,99 @@ open), each note with Claude's answer under it. Claude:
 `answers/round-<n>.reply.html`). Rule: every such note gets an answer
 there, not only in the intro.
 
+**Micro chat under answered notes** (PG20, G47 A): under Claude's answer to
+a round's note (here) and to a General note (General tab) the page shows the
+same micro chat as under remarks (see "Remarks as a micro chat"): Reply
+field, "➤ Send now", "With next Send", Delete for kept drafts, "Delete chat"
+(the note and its answer stay; no "Change the text" there). Thread keys:
+`note-<round>` (a tab's round note; `answers/thread-note-<round>.json` of
+that tab) and `gnote-<note id>` (General note; in `projects/<project>/general/answers/`).
+Claude answers with `parley.sh thread-answer <t> note-<round> "<html>"` or
+`parley.sh thread-answer general gnote-<note id> "<html>"` (the key is
+checked). `wait <t> <round>` prints the replies like remark replies, with the
+note's start and Claude's answer start as context:
+`REPLY NOW in thread note-46 · note of round 46 >>> note: <note…> // your answer: <answer…> || before: … || new: …`
+("reply in thread …" when it went with the round's Send). In a tab whose
+round is sent, the chat shows without a Reply field (as for remarks).
+General has no rounds: `wait general` (`newnotes`) also wakes on any reply
+in a General note chat and prints, after the new notes, a header line and
+`REPLY NOW in thread gnote-<id> · General note <id> (about: <topics>) >>> note: … // your answer: … || …`
+("reply in thread …" for replies kept "With next Send": they go with the next
+General Send, also when the note box is empty). A topic tab's "Your notes
+from General" shows "Chat in General (n entries) · reply there" under such a note.
+
+**Reply link** (PG21, G49 A): a note chat with no entries, no kept draft and no typed text shows only a
+small "↩ Reply" link under Claude's answer; a click opens the reply box (for this page view). A chat with
+entries (or a kept draft) is always open. "Delete chat" removes the entries and goes back to the link (the
+key stays in `dismissed.json`, which note chats ignore). In a tab whose round is sent, an empty note chat
+shows nothing (no link). (PG21's quoted questions in the one note chat, G50 A, were replaced by PG22; old
+entries with a `quote` still show it.)
+
+**Remarks on note answers and chat replies, nested to depth 3** (PG22, G50 C): Claude's answers to notes
+(round notes in "Your notes in this tab", General notes) work like sections, and so does Claude's text in
+every micro chat (under section remarks, under these remarks, and the PG20 note chat). Select text (3+
+characters) → "💬 Remark" → the remark box of the sections with all modes (Answer me / Change the text /
+Just so you know) and "⚡ Answer now / Change the text now / Send now"; in a round tab an unsent draft goes
+with the next Send, in General only ⚡ exists (no rounds). Each selection is its own remark with a numbered
+yellow mark and its own box and micro chat, nested right under the passage: under the answer for a note
+answer, inside the chat right after the reply for a chat reply. Labels: 1, 2 on an answer; 1.1, 1.1.1 in
+chats (counted per place in send order; drafts last; ↩.1 in a PG20 note chat; under a section remark
+`<n>.1`). Depth: a section or note answer is level 1, every chat inside adds one; text in a level-3 chat
+cannot be remarked (no button). Boxes by level: yellow, violet, blue.
+- **Data**: nothing new, only scopes. A remark's `scope` is `n-<round>` (answer to that round's note),
+  `gn-<note id>` (answer to a General note) or `c-<chat key>` (Claude's texts in that chat: the remark's
+  first answer and Claude's chat entries; marks only match there, `.cl-t`, not in chats nested inside).
+  Keys, files and commands are those of section remarks (`<round>-<n>`, `now<ms>`, `remarks-<r>.json`,
+  `folds.json`, `thread-<key>.json`). Question ids may not start with `n-`, `gn-`, `c-` (`ask` refuses).
+  General keeps its remarks in `projects/<project>/general/answers/`.
+- **Page**: `.reply[data-rscope]` marks a note answer, `[data-chat=<key>][data-lv]` a chat box;
+  `secOf(scope)` finds either (or a section). Boxes of these remarks stay after a text change (the chat
+  goes on): "✎ Text changed: reply in chat 1.1" (or "the answer"); the changed passage carries the ✎
+  marker, hover shows the remark and "Before: …" as in sections. A click on a mark jumps to its box and
+  flashes it; "↑" in a box jumps back to the mark; closed `<details>` (older rounds) open first. A round
+  or General note whose answer carries remarks is always listed (not only the newest 6 / n). Delete chat,
+  "✓ noted", the remarks list work as in sections. "Change the text from this chat: Now | With next Send"
+  exists for every remark chat (General: Now only); not in the PG20 note chat itself.
+- **`wait` lines** say where a remark sits, with the chain up to the note answer or section, and which of
+  Claude's texts holds the quote (`<chat key>:answer` = the remark's first answer, `<chat key>:<i>` = entry
+  i of that chat): level 1 `ANSWER NOW now17… · remark 1 · in your answer to General note <id> (about: x)
+  >>> "quote" // text`; level 2 `… · remark 1.1 · on your reply in chat 1 (now17…:answer) ← remark 1
+  "quote" in your answer to … >>> "quote" // text`; level 3 adds one more `← remark 1.1 …`. Round remarks
+  print `remark <n> · label 1.1 · …` (`<n>` is what `remark-answer` takes). Text changes add
+  `|| rewrite: parley.sh rewrite <t> <target> "<html>" with the changed passage in <span class="folded"
+  data-fold="KEY">…</span>, then parley.sh remark-fold <t> KEY "<what changed>"`. Chat replies:
+  `REPLY NOW in thread <key> · remark 1.1 · on your reply in chat 1 … || new: …`. `wait general` also
+  takes these remarks (fold requests of General) besides new notes and chat replies.
+- **Commands**: answer as for sections: `remark-answer <t> <round> <n>` (sent with a round),
+  `remark-fold <t> <now-key> "<html>"` (ANSWER NOW), `remark-noted`, `thread-answer <t> <key>`. New:
+  `parley.sh rewrite <t> <target> "<html>"` rewrites the text a "Change the text" remark sits in, without a
+  ring: `n-<round>` (`answers/round-<r>.reply.html`), `gn-<note id>` (General answer), `<chat key>:answer`
+  (a remark's first answer: `remarks-<r>.json` or `folds.json`), `<chat key>:<i>` (Claude's entry i in
+  `thread-<key>.json`). Then `remark-fold <t> <key> "<what changed>"` as always. `remark-fold` keeps an
+  earlier answer of a now-remark when its chat later changes the text (`answer`, `asked` in `folds.json`;
+  the mode then is `fold`).
+
+**Keeping the place** (PG22b, G55 A): the page is redrawn from scratch after every action and whenever a
+poll brings a change (Claude's answer, a note above, a job line). Before a redraw it notes an **anchor**: a
+chain of elements with a stable key (`id`, `data-chat`, `data-rscope`, `details[data-dk]`), innermost first,
+each with its top on the screen; after the redraw the first one still shown gets that top back (instant
+scroll, no smooth scrolling). The anchor is
+- for an action, the box it was done in: Send now / With next Send / deleting a kept reply / Delete chat /
+  "Change the text" (Now, With next Send, Undo) keep the chat box (`[data-chat=<key>]`); "⚡ Answer now"
+  of a draft keeps its place for the box that replaces it (`#rb-<new key>`, the key comes from `POST fold`);
+  a new remark (💬 Remark, ✎ note) keeps the box or text you selected in; Delete of a draft and ↩ Reply
+  keep what is around them;
+- otherwise (polls, Send of a round or note) the focused text field (inside a chat: its chat box), else the
+  element in the middle of the screen; at the very top of the page nothing (the page stays at the top).
+Then the field to type in next gets the focus (the reply field after Send now / With next Send / ↩ Reply,
+the new remark's field) and is scrolled into view only if it, with its buttons, is off the screen (above
+the green strip / jobs line); a focused field keeps its focus and cursor through every redraw. Images
+loaded after the redraw correct the place again for 5 s unless you scrolled; a redrawn image keeps its old
+height until it is loaded. Open/closed `<details>` keep what you chose while the page is open (`data-dk`:
+`rn-<round>` and `rnow` in "Your notes in this tab", `blk-<id>` "Show: …", `uml-<id>` PlantUML source).
+A new text change from a remark (PG12) still jumps to the changed passage, but only when it is off the
+screen; otherwise it only flashes. A tab switch keeps nothing (the tab's own remembered place, G3).
+
 ## Background jobs (round 33)
 
 Long jobs Claude starts for a topic (rubber-duck reviews, test runs) show
@@ -383,7 +600,33 @@ tab means only "Claude itself works on this topic now"; a running
 background job shows as a separate blue badge "◷ n" on the tab, and, like
 the Claude console's "2 background agents running", a dark bar at the
 bottom of the page lists every running job of all tabs (click: go to
-its tab). `/api/stamps` carries `jobs` (running ones per topic). Claude:
+its tab; running and waiting Work phases have their own strip above it, PG15).
+
+**The dark bar shows the total, grouped (PG19, G45 A)**, like the Claude console counts its
+background tasks, always shown (round 132), e.g.
+"(clock<sub>claude</sub>) all done ≈ 01:10 · (fa-tasks) 5 background jobs: 1 implementation phase · CW51A: Review 5 (12 min) · app servers: backend 8090,
+web app 8383 · Claude listens on 8 tabs"; with nothing at all: "(fa-tasks) no background jobs". One line (PG23):
+the clock time comes first (when all running or queued phases are done, claude time, hover =
+how it is computed; only while there are such phases), the job list after it is shortened with "…". The parts:
+
+- **implementation phases**: the number of running jobs of the topic `work` (`parley.sh job work
+  start <phase id> …`), linked to the Work tab. Their details are not repeated here (PG18, G43 A):
+  they are in the green strip.
+- **other jobs**: running jobs of every other topic (rubber ducks, test runs, …), each with its
+  tab (link), title and age, as before.
+- **app servers**: what Claude registered with `parley.sh service start <name> "<text>"`
+  (e.g. `service start backend "backend 8090"`), removed with `service stop <name>`;
+  `service list` prints them. Stored per project in `projects/<project>/services.json`
+  (`[{name, text, started}]`); the text is shown, name and age in the tooltip. Claude calls
+  `start` when it starts an app server in the background and `stop` when it stops it
+  (parley does not check whether the process still runs).
+- **listeners**: the tabs on which a `parley.sh wait` runs (the "● Claude is listening" state),
+  shown as one entry "Claude listens on n tabs" (the tab names in the tooltip); needs no
+  registration.
+
+The total counts each phase, other job and app server once and the listeners as one entry
+(they are one group: "5" in the example = 1 + 1 + 2 + 1). The "◷ n" tab badge and the Work tab's own jobs box
+are unchanged. `/api/stamps` carries `jobs` (running ones per topic). Claude:
 `parley.sh job <topic> start <id> "<title>"` when it starts one,
 `… done <id> "<result html>"` (or `fail`) when it ends. Data:
 `projects/<project>/<topic>/jobs.json`. Rule: every background job for a
@@ -421,6 +664,9 @@ origin checks); `GET /t/general/notes` lists them with Claude's answers.
   About a topic: the note goes into that topic's next round, the answer
   says so. New topic: Claude opens a tab and links it. By the way: the
   answer itself (longer ones become a topic); plus one line in the chat.
+- Remarks on selected text of an answer, nested chats (PG22, see "Remarks on note answers and chat replies").
+- Under each answer: a micro chat (PG20, key `gnote-<note id>`, see "Micro
+  chat under answered notes"); `wait general` returns its replies too.
 
 ## "Claude is working" (round 17; K1 of round 25)
 
@@ -447,6 +693,7 @@ projects/<project>/<topic>/
   answers/round-<n>.reply.html   Claude's answer to the round's note (noteanswer)
   notes/                 General only: one JSON per note (+ .reply.html, .taken)
   jobs.json              background jobs (parley.sh job)
+projects/<project>/services.json   app servers (parley.sh service, PG19)
   .listener .doing .lock runtime files of wait, doing, CLI (not shown on the page)
   review-*.md            rubber-duck reports a question refers to (optional)
 ```

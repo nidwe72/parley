@@ -10,19 +10,26 @@
 #   parley.sh reply <topic> <id> <round> "<html>"         append a reply box to a question
 #   parley.sh round <topic>      start the next round (prints its number)
 #   parley.sh check <topic>      resolved questions without a spec reference
-#   parley.sh wait general [hours]     (General tab) returns new notes, marks them taken
+#   parley.sh wait general [hours]     (General tab) returns new notes and note-chat replies, marks them taken
 #   parley.sh answer general <note-id> "<html>"   answer under a note
 #   parley.sh ask <t> <id> <disc|-> "<title>" A="label|desc" B*="…"   add an open question  [--follows <id>]
 #   parley.sh set <t> intro|next|title "<text>"    parley.sh stopped   (Work: stop asked?)
 #   parley.sh uml <topic> <id>   render blocks/<id>.puml to SVG (PlantUML)
 #   parley.sh doing <topic> "<text>"   what Claude is doing now (shown while it works)
 #   parley.sh phase <id> state|current|steps|step|check|report …   progress in the Work tab
+#   parley.sh phase <id> waiting "<reason>" [<topic> [<qid>]] | started-by-claude ["<now>"] | findings <file.md>
+#                    | commit-rule self|tick | commits "<repo> <hash>" …   (PG15)
+#                    | committed | pushed   (PG17: pushed = after a push the user asked for)
+#   parley.sh phase-select <id> [<id> …]   tick phases in the user's Work tab (they press Start)
 #   parley.sh job <topic> start|done|fail <id> "<text>"   background job shown in the tab
+#   parley.sh service start <name> "<text>" | stop <name> | list   app server Claude runs (jobs line, PG19)
 #   parley.sh noteanswer <topic> <round> "<html>"   answer the note sent with a round
 #   parley.sh remark-answer <t> <round> <n[,m,…]> "<html>"   one answer for remarks n, m (shown under the first)
+#   parley.sh remark-noted <t> <round> <n[,m,…]> | <t> <now…>   "✓ noted by Claude" for a "Just so you know" remark (no answer)
 #   (ANSWER NOW lines: answer with remark-fold <t> <key> "<answer>"; the box shows it as Claude's answer)
 #   parley.sh remark-fold <t> <round-n|now…> "<what changed>"   a remark is folded into its section; wrap the rewritten passage in <span class="folded" data-fold="key">
-#   parley.sh thread-answer <t> <round-n|now…> "<html>"   my entry in a remark thread (micro chat)
+#   parley.sh thread-answer <t> <round-n|now…|note-<round>|gnote-<note id>> "<html>"   my entry in a remark or note thread (micro chat, PG20)
+#   parley.sh rewrite <t> n-<round>|gn-<note id>|<chat key>:answer|<chat key>:<i> "<html>"   rewrite a note answer or chat reply (PG22 "Change the text")
 #   parley.sh close <topic> [--force]   archive a finished topic (hidden, kept)
 #   parley.sh reopen <topic>      bring an archived topic back
 #   parley.sh backup             tar the discussions (projects/) into backups/
@@ -96,13 +103,13 @@ case "${1:-}" in
     done
     trap - EXIT; echo "got $(date +%s)" > "$d/.listener"; echo "reading your answers" > "$d/.doing"
     python3 "$DIR/parley.py" compact "$t" "$f" --take; echo "(full: $f)" ;;
-  status|compact|resolve|reply|round|check|doing|phase|answer|newnotes|uml|stopped|ask|set|close|reopen|job|noteanswer|settings|herald|follows|remark-answer|remark-fold|newfolds|thread-answer) python3 "$DIR/parley.py" "$@" ;;
+  status|compact|resolve|reply|round|check|doing|phase|phase-select|answer|newnotes|uml|stopped|ask|set|close|reopen|job|noteanswer|settings|herald|follows|remark-answer|remark-noted|remark-fold|newfolds|thread-answer|service|rewrite) python3 "$DIR/parley.py" "$@" ;;
   backup)  # discussions are not in git: tar them (keeps the last 20)
     mkdir -p "$DIR/backups"; f="$DIR/backups/projects-$(date +%Y%m%d-%H%M%S).tar.gz"
     tar -czf "$f" -C "$DIR" --exclude='.listener' projects && echo "$f"
     ls -1t "$DIR"/backups/projects-*.tar.gz | tail -n +21 | xargs -r rm -f ;;
   stop) pkill -f "$DIR/parley.py" && echo stopped || echo "not running" ;;
-  *) sed -n '2,25p' "$0"; exit 1 ;;
+  *) sed -n '2,39p' "$0"; exit 1 ;;
 esac
 exit
 }

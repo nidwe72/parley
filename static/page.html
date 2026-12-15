@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Discussion</title>
 <link href="/static/vendor/bootstrap.min.css" rel="stylesheet">
+<link href="/static/vendor/font-awesome/font-awesome.min.css" rel="stylesheet">
 <link href="/static/page.css" rel="stylesheet">
 <script>{const r=document.documentElement;const s=()=>r.setAttribute('data-bs-theme',matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');s();matchMedia('(prefers-color-scheme: dark)').addEventListener('change',s)}</script>
 </head>
@@ -15,7 +16,7 @@
 <div id="side-list"></div>
 </nav>
 <nav id="tabs" class="tabs" aria-label="Topics"></nav>
-<div id="jobsbar" class="jobsbar" role="status" aria-live="polite" hidden></div>
+<div id="dock" class="dock"><div id="phasestrip" class="phasestrip" role="status" aria-live="polite" hidden></div><div id="jobsbar" class="jobsbar" role="status" aria-live="polite" hidden></div></div>
 <section class="band" style="border-bottom:3px solid var(--ink)">
 <div class="wrap">
 <span class="tag" id="rtag">Discussion</span>

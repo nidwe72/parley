@@ -153,16 +153,13 @@ fieldset:disabled .opt{opacity:.7;cursor:default}
 @keyframes spin{to{transform:rotate(360deg)}}
 @media (prefers-reduced-motion:reduce){.spin-ic{animation:none}}
 .listen.working{color:var(--acc);font-weight:700;font-size:16px}
-.work td{vertical-align:top}.work input[type=checkbox]{width:22px;height:22px}
-.work tr.ph-done td{opacity:.65}.work tr.ph-running td{background:rgba(200,60,40,.07)}
-.work tr.ph-planned .pst{opacity:.6;font-style:italic}.work tr.ph-failed .pst,.work tr.ph-needs .pst{color:var(--acc);font-weight:700}
 .pbar{background:rgba(0,0,0,.12);height:6px;border-radius:3px;margin-top:4px}.pbar div{background:var(--acc);height:6px;border-radius:3px}
 .cbtn{display:block;font-size:12px;white-space:nowrap;margin-top:4px}.cbtn input{width:16px!important;height:16px!important;vertical-align:middle}
 .g-about{border:0;padding:0;margin:0}.g-about legend{font-size:inherit}.g-chip{display:inline-flex;align-items:center;gap:6px;border:2px solid var(--line);border-radius:20px;padding:6px 12px;margin:0 6px 6px 0;min-height:40px;cursor:pointer}.g-chip input{width:18px;height:18px}.g-about.is-invalid .g-chip{border-color:var(--acc)}
 .tnotes{margin:12px 0;padding:10px 14px;border-left:4px solid var(--acc);background:var(--panel);max-width:760px}
 .uml img{max-width:100%;height:auto;background:#fff;border:1px solid var(--line);border-radius:6px;padding:8px}
 .jobs{margin:12px 0;padding:10px 14px;border-left:4px solid var(--ink);background:var(--panel);max-width:760px}.job{margin-top:8px}.pbar.ind{overflow:hidden}.pbar.ind div{width:30%;animation:ind 1.6s ease-in-out infinite}@keyframes ind{0%{margin-left:-30%}100%{margin-left:100%}}@media (prefers-reduced-motion:reduce){.pbar.ind div{animation:none;width:100%;opacity:.5}}
-.bgjob{display:inline-block;margin-left:6px;padding:0 7px;border:1.5px solid #3b5b8c;border-radius:10px;color:#3b5b8c;font-size:.8em;font-weight:700;background:#fff}.tab.on .bgjob{background:#e8eef8}.jobsbar{position:fixed;left:0;right:0;bottom:0;z-index:50;padding:7px 18px;background:#1f2a3a;color:#e8eef8;font-size:.9rem}.jobsbar a{color:#ffd27a}.jobsbar .small2{color:#b9c4d4}body{padding-bottom:40px}
+.bgjob{display:inline-block;margin-left:6px;padding:0 7px;border:1.5px solid #3b5b8c;border-radius:10px;color:#3b5b8c;font-size:.8em;font-weight:700;background:#fff}.tab.on .bgjob{background:#e8eef8}.jobsbar{padding:7px 18px;background:#1f2a3a;color:#e8eef8;font-size:.9rem}.jobsbar a{color:#ffd27a}.jobsbar .small2{color:#b9c4d4}body{padding-bottom:calc(var(--dock-h,0px) + 40px)}
 .side-empty{display:block;padding:2px 6px;color:var(--muted,#777);font-size:.85rem}
 details[open] > summary .sx{display:none}
 .dec-row{margin:10px 0 4px;display:flex;align-items:flex-start;gap:14px;flex-wrap:wrap}
@@ -178,7 +175,7 @@ details[open] > summary .sx{display:none}
 .accordion-item,.band,.tnotes,#g-text{scroll-margin-top:90px}
 /* PG1 (G9, G10): Send and Note stacked in the right margin; the page keeps that strip free */
 .band{padding-right:max(5vw,128px)}
-.fab{position:fixed;right:14px;bottom:56px;z-index:40;display:flex;flex-direction:column;align-items:flex-end;gap:10px}
+.fab{position:fixed;right:14px;bottom:calc(var(--dock-h,0px) + 16px);z-index:40;display:flex;flex-direction:column;align-items:flex-end;gap:10px}
 .fab-b{width:104px;border:0;border-radius:24px;padding:10px 6px;font:inherit;font-weight:700;color:#fff;box-shadow:0 4px 14px rgba(0,0,0,.28);position:relative;cursor:pointer}
 .fab-send{background:#15803d}.fab-send:hover{background:#116a32}
 .fab-note{background:var(--acc)}.fab-note:hover{background:#a92d17}
@@ -247,3 +244,80 @@ mark.rmk.rmk-f{background:light-dark(#f3ead0,#3a3420)}
 /* PG12 (G22): the passage a fold just changed flashes once */
 .chg-flash{animation:chg-flash 4s ease-out}
 @keyframes chg-flash{0%,40%{background:light-dark(#fff1b3,#5a4c12)}100%{background:transparent}}
+
+/* PG14 (G26 A): note on a whole section */
+.secnote-h{position:relative}
+.secnote{position:absolute;right:46px;top:50%;transform:translateY(-50%);z-index:4;font-size:.8em;text-decoration:none;opacity:.55;padding:2px 6px;border-radius:10px}
+.secnote:hover{opacity:1;background:light-dark(#eef,#334)}
+.secnote-end{text-align:right;margin-top:8px}
+/* PG15: Work tab (G30–G35) and the phase status strip in every tab (G36) */
+.dock{position:fixed;left:0;right:0;bottom:0;z-index:50}
+.phasestrip .ps{display:flex;flex-wrap:nowrap;align-items:center;gap:4px 12px;white-space:nowrap;padding:9px 18px;color:#fff;font-size:.92rem}
+.ps-run{background:#14532d}.ps-wait{background:#8a4b00}
+.ps-ic{font-size:1.1em}.ps-t{font-weight:800}.ps-ti{font-weight:600}.ps-st,.ps-tm{color:#d6eadc;font-size:.88rem}.ps-wait .ps-st{color:#ffe3c2}
+.ps-bar{display:inline-block;width:150px;height:8px;border-radius:4px;background:rgba(255,255,255,.22)}.ps-bar span{display:block;height:8px;border-radius:4px;background:#6ee7a0}
+.ps-go{margin-left:auto;color:#ffd27a;font-weight:700;white-space:nowrap}.ps-wait .ps-go{color:#fff}
+.phwait{display:inline-block;margin-left:6px;padding:0 7px;border-radius:10px;background:#c2610c;color:#fff;font-size:.8em;font-weight:700}
+.ph-why{margin:4px 0;padding:4px 8px;border-left:4px solid #c2610c;background:rgba(194,97,12,.08);font-size:.92em}
+.tag-wait{background:#c2610c!important;color:#fff!important}.ph-tk{background:#15803d!important;color:#fff!important}.ph-nc{color:#b45309}
+.ph-tot{margin:2px 0 8px;padding:6px 10px;border-left:4px solid var(--ink);background:var(--panel)}
+.md h3,.md h4,.md h5,.md h6{margin:.8em 0 .3em;font-weight:800}.md h3{font-size:1.15rem}.md h4{font-size:1.05rem}.md h5,.md h6{font-size:1rem}.md-pre{background:var(--code);padding:8px;border-radius:4px;white-space:pre-wrap}
+.phasestrip .ps+.ps{border-top:1px solid rgba(255,255,255,.25)}
+/* PG16 (G38 A): Work tab as one list, every phase once; ▸ opens steps, checks, findings, report below the row */
+.ph-h{font-size:19px;font-weight:800;margin:14px 0 8px}.ph-fin>summary{list-style:none;cursor:pointer}.ph-fin>summary::-webkit-details-marker{display:none}
+.ph-fin>summary .ph-h::before{content:'▸ '}.ph-fin[open]>summary .ph-h::before{content:'▾ '}
+.ph{border:1px solid var(--line);border-radius:6px;background:var(--panel);margin-bottom:6px;scroll-margin-top:90px}
+.ph-r{display:grid;grid-template-columns:34px 44px 62px minmax(0,1fr) auto auto;gap:4px 10px;align-items:start;padding:8px 10px 8px 4px}
+.ph-tog{border:0;background:none;width:32px;height:32px;font-size:16px;color:var(--mut);border-radius:4px;padding:0}.ph-tog:hover,.ph-tog:focus-visible{background:var(--acc2);color:var(--acc)}
+.ph-box{padding-top:4px;white-space:nowrap}.ph-box input[type=checkbox]{width:22px;height:22px}.ph-id{padding-top:4px}.ph-main,.ph-st,.ph-sz{padding-top:4px}.ph-sz{white-space:nowrap}
+.ph-body{border-top:1px solid var(--line);padding:8px 16px 10px 94px}.ph-body h3{font-size:16px;font-weight:800;margin:10px 0 4px}
+.ph.ph-running{border-color:#2e7d32}.ph.ph-running>.ph-r,.ph.ph-running>.ph-body{background:rgba(46,125,50,.08)}
+.ph.ph-waiting,.ph.ph-needs{border-color:#c2610c}.ph.ph-waiting>.ph-r,.ph.ph-needs>.ph-r{background:rgba(194,97,12,.1)}.ph-waiting .pst,.ph-needs .pst{color:#b45309;font-weight:800}
+.ph.ph-done>.ph-r{opacity:.7}.ph-planned .pst{opacity:.6;font-style:italic}.ph-failed .pst{color:var(--acc);font-weight:700}
+.ph.ph-running .pbar div{background:#2e7d32}
+@media(max-width:700px){.ph-r{grid-template-columns:30px 36px 54px minmax(0,1fr) auto}.ph-body{padding-left:16px}}   /* PG23: the rest at the end of the file */
+/* PG18 (G41 A): phases grouped by parley topic inside each part; foldable topic headings carry the totals */
+.ph-tg{margin:0 0 8px}.ph-tg>summary{list-style:none;cursor:pointer;padding:6px 10px;border-left:4px solid var(--ink);background:var(--panel);border-radius:0 6px 6px 0;margin-bottom:6px}
+.ph-tg>summary::-webkit-details-marker{display:none}
+.ph-tg>summary .ph-tt{font-weight:800;font-size:16px}.ph-tg>summary .ph-tt::before{content:'▸ ';color:var(--mut)}.ph-tg[open]>summary .ph-tt::before{content:'▾ '}
+.ph-tg-run>summary{border-left-color:#2e7d32}.ph-tg-wait>summary{border-left-color:#c2610c}
+.ph-tl{font-size:.92em;margin-top:2px}.ph-tg>.phl{margin-left:14px}
+.ph-fin>.ph-tg{margin-left:0}
+#side-list .sd-tg{margin:0 0 4px 6px}#side-list a.sd-tt{font-size:13px;font-weight:700;color:var(--mut);padding:2px 6px}
+.ph-tgs{font-size:12px;font-weight:700;margin-left:6px}.ph-tgs-run{color:#2e7d32}.ph-tgs-wait{color:#b45309}
+/* PG21 (G49 A, G50 A): "↩ Reply" link under an answered note; questions about selected text of the answer */
+.thr-link{margin-top:4px}
+.thr-quote{border-left:3px solid #c0392b;padding:0 8px;margin:2px 0 4px;font-style:italic;color:light-dark(#555,#bbb);white-space:pre-wrap}
+/* PG22 (G50 C): remarks on note answers and chat replies, nested up to depth 3 (levels: yellow, violet, blue) */
+.rmk-kids{margin:2px 0 6px}
+.hist .reply[data-rscope]+.rmk-kids{margin-left:18px}
+.rmk-box.nb{margin:6px 0 8px 0;border-left:4px solid #d4a514;background:light-dark(#fdf8e4,#2b2610)}
+.rmk-box.nb.lv2{border-left-color:#7c5ce6;background:light-dark(#f3f0fd,#221d33)}
+.rmk-box.nb.lv3{border-left-color:#2f8fc4;background:light-dark(#eef6fb,#132631)}
+.rmk-kids .rmk-kids .rmk-box.nb,.thread .rmk-kids{margin-left:18px}
+.nb .nb-t{white-space:pre-wrap}
+.nb .nb-st{margin-top:4px}
+.nb-up{text-decoration:none;color:#c0392b;font-weight:700;margin-left:4px}
+.nb .thr{max-width:none}
+.nb .thr.cl,.nb .nb-ans{border-left:0;margin:6px 0;background:light-dark(#eaf5ee,#14261b);padding:6px 10px;border-radius:6px}
+.nb-ans>.cl-t,.nb-ans>.cl-t>p:first-child{display:inline}
+.cl-t>p:last-child{margin-bottom:0}
+mark.rmk.rmk-j{cursor:pointer;border-bottom:2px solid #c0392b}
+mark.rmk sup{margin-left:1px}
+.rmk-box .rmk-box{font-size:1em}
+.nb textarea.form-control{min-height:0;height:auto}
+mark.rmk mark.rmk > sup::after{content:","}
+
+/* PG23 (G54 A): claude time (Font Awesome clock + "claude", bold, green) first, (clock + "human" …) small and grey in
+   brackets; one line everywhere: the times never wrap and are never shortened, only the text before them gets "…" */
+.tl{white-space:nowrap;flex:none;cursor:help}.tl sub{font-size:.68em;vertical-align:-.3em;margin-left:1px;font-weight:700}
+.tc{font-weight:800;color:light-dark(#166534,#6ee7a0)}.th{font-size:.82em;color:var(--mut);font-weight:400;white-space:nowrap}
+.tk{font-weight:800}.tslow{background:light-dark(#fde7c7,#4a3418)!important;color:light-dark(#8a4b00,#ffd8a0)!important;font-size:11px}
+.ps .tc{color:#86efac;font-size:1.02rem}.ps .th{color:#b7d8c2}.ps-l{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;color:#fff;text-decoration:none}.ps-l:hover{text-decoration:underline}
+.ps-ic{flex:none}.ps-t{flex:none}.ps-bar{flex:none;width:90px}.ps .tl{margin-left:auto}.ps-wait .ps-st{min-width:0;overflow:hidden;text-overflow:ellipsis}.ps-wait .ps-t,.ps-wait .ps-go{flex:none}
+@media(max-width:899px){.ps-bar{display:none}}
+.jb{display:flex;align-items:baseline;gap:8px;white-space:nowrap}.jb-l{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}.jobsbar .tc{color:#86efac;font-size:.98rem}.jb-sep{flex:none;color:#b9c4d4}
+.ph-tg>summary{display:flex;align-items:baseline;gap:6px 12px}.ph-tgl{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ph-tgn{font-size:.92em}.ph-tg>summary .tl{font-size:.95em}
+.ph-t1{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.ph-st{white-space:nowrap}.ph-sz{text-align:right;font-size:15px}
+.ph-r>.ph-t1{grid-column:4;grid-row:1;padding-top:4px}.ph-r>.ph-main{grid-column:4/-1;grid-row:2;padding-top:0}.ph-r>.ph-box{grid-row:1/span 2}.ph-r>.ph-tog{grid-row:1}.ph-r>.ph-id{grid-row:1}
+@media(max-width:700px){.ph-r>.ph-st{grid-column:5;grid-row:1}.ph-r>.ph-sz{grid-column:3/-1;grid-row:2;font-size:14px}.ph-r>.ph-main{grid-column:3/-1;grid-row:3}}   /* narrow: the time line gets its own row, still one line */
