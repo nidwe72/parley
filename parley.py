@@ -80,6 +80,78 @@ def stamp(folder: Path) -> float:
     return m
 
 
+def read_folds(d: Path):
+    """PG10: {"pending": [request + taken], "done": [{key, round, n, quote, text, what, at}]}."""
+    pend = []
+    for f in sorted((d / "answers").glob("fold-*.json")):
+        try:
+            x = json.loads(f.read_text())
+        except ValueError:
+            continue
+        x["taken"] = f.with_suffix(".taken").exists()
+        pend.append(x)
+    try:
+        done = json.loads((d / "answers" / "folds.json").read_text())
+    except (OSError, ValueError):
+        done = []
+    return {"pending": pend, "done": done}
+
+
+def _remark_of(d: Path, key: str):
+    """The remark a fold key names: '<round>-<n>' (sent with a round) or 'now…' (sent at once)."""
+    if key.startswith("now"):
+        try:
+            r = json.loads((d / "answers" / f"fold-{key}.json").read_text()).get("remark")
+            if r:
+                return r
+        except (OSError, ValueError):
+            pass
+        return next((x for x in read_folds(d)["done"] if x["key"] == key), {})
+    rnd, _, num = key.partition("-")
+    try:
+        a = json.loads((d / "answers" / f"round-{int(rnd)}.json").read_text())
+    except (OSError, ValueError):
+        return {}
+    return next((r for r in a.get("remarks") or [] if str(r.get("n")) == num), {})
+
+
+def _fold_line(d: Path, x):
+    r = _remark_of(d, x["key"])
+    sc = r.get("scope", "")
+    where = f"block {sc[2:]}" if sc.startswith("b-") else f"question {sc.upper()}"
+    # "again" = change the text from a chat: always a text change, whatever the remark first asked for
+    what = ("ANSWER NOW" if r.get("mode") == "answer" and not x.get("again") else "FOLD NOW") if x.get("now") else "fold in (asked later)"
+    try:
+        th = json.loads((d / "answers" / f"thread-{x['key']}.json").read_text())
+    except (OSError, ValueError):
+        th = []
+    chat = " | ".join(("you: " + e.get("text", "")) if e.get("who") == "you" else ("claude: " + re.sub(r"<[^>]+>", "", e.get("html", ""))[:160]) for e in th)
+    return f'{what} {x["key"]} · {where} >>> "{r.get("quote", "")}" // {r.get("text", "")}' + (f" || chat: {chat}" if chat else "")
+
+
+def _thread_lines(d: Path, now: bool):
+    """PG11: replies not yet taken (only those sent now, or only those sent with a round); marks them taken."""
+    out = []
+    for f in sorted((d / "answers").glob("thread-*.json")):
+        try:
+            th = json.loads(f.read_text())
+        except ValueError:
+            continue
+        new = [e for e in th if e.get("who") == "you" and not e.get("taken") and bool(e.get("now")) == now]
+        if not new:
+            continue
+        key = f.stem[7:]
+        r = _remark_of(d, key) if not key.startswith("now") else next((x for x in (read_folds(d)["done"]) if x["key"] == key), {})
+        sc = r.get("scope", "")
+        where = f"block {sc[2:]}" if sc.startswith("b-") else f"question {sc.upper()}"
+        hist = " | ".join(("you: " + e.get("text", "")) if e.get("who") == "you" else ("claude: " + re.sub(r"<[^>]+>", "", e.get("html", ""))[:160]) for e in th if e not in new)
+        out.append(f'{"REPLY NOW" if now else "reply"} in thread {key} · {where} >>> "{r.get("quote", "")}" // remark: {r.get("text", "")}' + (f" || before: {hist}" if hist else "") + " || new: " + " / ".join(e["text"] for e in new))
+        for e in new:
+            e["taken"] = True
+        f.write_text(json.dumps(th, ensure_ascii=False, indent=1))
+    return out
+
+
 def read_notes(d: Path):
     out = []
     for f in sorted((d / "notes").glob("*.json"), reverse=True):
@@ -198,6 +270,20 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, json.dumps(read_notes(d)), TYPES[".json"])
             if rest == "reopens":  # PG2 (G5, R3): questions the user reopened, not yet folded in
                 return self.send(200, json.dumps(sorted(f.stem[7:] for f in (d / "answers").glob("reopen-*.json"))), TYPES[".json"])
+            if rest == "threads":  # PG11: remark threads {key: [entries]}; "_dismissed": deleted chats
+                out = {}
+                try:
+                    out["_dismissed"] = json.loads((d / "answers" / "dismissed.json").read_text())
+                except (OSError, ValueError):
+                    out["_dismissed"] = []
+                for f in (d / "answers").glob("thread-*.json"):
+                    try:
+                        out[f.stem[7:]] = json.loads(f.read_text())
+                    except ValueError:
+                        pass
+                return self.send(200, json.dumps(out), TYPES[".json"])
+            if rest == "folds":  # PG10: fold requests still open, and remarks already folded in
+                return self.send(200, json.dumps(read_folds(d)), TYPES[".json"])
             if rest == "answers":
                 out = []
                 for f in sorted((d / "answers").glob("round-[0-9]*.json")):
@@ -205,6 +291,8 @@ class Handler(BaseHTTPRequestHandler):
                         a = json.loads(f.read_text())
                         r = f.with_suffix(".reply.html")  # Claude's answer to the round's note (round 35)
                         a["reply"] = r.read_text() if r.exists() else ""
+                        ra = f.parent / f"remarks-{f.stem.split('-')[1]}.json"  # PG9: Claude's answers to the round's remarks
+                        a["remarkAnswers"] = json.loads(ra.read_text()) if ra.exists() else []
                         out.append(a)
                     except ValueError:
                         pass
@@ -259,6 +347,89 @@ class Handler(BaseHTTPRequestHandler):
         tmp.replace(f)
         self.send(200, json.dumps({"ok": True}), TYPES[".json"])
 
+    def post_fold(self, name):
+        """PG10 (G18): fold a remark into the text. {round, n, now, undo} for a sent remark
+        (answers/fold-<round>-<n>.json); {now: true, remark: {scope, quote, text}} for a draft folded
+        in at once (answers/fold-now<ms>.json). `now` requests wake the listener of the tab."""
+        d = self.topic(name)
+        try:
+            n = int(self.headers.get("Content-Length", "0"))
+            data = json.loads(self.rfile.read(n)) if 0 < n <= 20_000 else None
+            if not isinstance(data, dict):
+                raise ValueError
+        except (ValueError, TypeError):
+            return self.send(400, "bad request")
+        if d is None:
+            return self.send(404, "no topic")
+        (d / "answers").mkdir(exist_ok=True)
+        now = bool(data.get("now"))
+        if isinstance(data.get("remark"), dict):
+            r = data["remark"]
+            rem = {k: str(r.get(k, ""))[:4000] for k in ("scope", "quote", "text")}
+            rem["mode"] = "answer" if r.get("mode") == "answer" else "fold"  # "⚡ Answer now" vs "⚡ Change the text now"
+            key = f"now{int(time.time() * 1000)}"
+            body = {"key": key, "now": True, "remark": rem, "at": time.strftime("%Y-%m-%d %H:%M:%S")}
+        elif re.match(r"^now\d+$", str(data.get("key", ""))):  # PG11: fold the thread of a remark sent "now"
+            key = data["key"]
+            if data.get("undo"):
+                f = d / "answers" / f"fold-{key}.json"
+                if f.with_suffix(".taken").exists():
+                    return self.send(409, "Claude has it already")
+                f.unlink(missing_ok=True)
+                return self.send(200, json.dumps({"ok": True}), TYPES[".json"])
+            body = {"key": key, "now": now, "again": True, "at": time.strftime("%Y-%m-%d %H:%M:%S")}
+        else:
+            try:
+                if "key" in data:
+                    rnd, num = (int(x) for x in str(data["key"]).split("-"))
+                else:
+                    rnd, num = int(data["round"]), int(data["n"])
+            except (KeyError, ValueError, TypeError):
+                return self.send(400, "round and n needed")
+            key = f"{rnd}-{num}"
+            if data.get("undo"):
+                f = d / "answers" / f"fold-{key}.json"
+                if f.with_suffix(".taken").exists():
+                    return self.send(409, "Claude has it already")
+                f.unlink(missing_ok=True)
+                return self.send(200, json.dumps({"ok": True}), TYPES[".json"])
+            body = {"key": key, "round": rnd, "n": num, "now": now, "at": time.strftime("%Y-%m-%d %H:%M:%S")}
+        f = d / "answers" / f"fold-{key}.json"
+        tmp = f.with_suffix(".tmp")
+        tmp.write_text(json.dumps(body, ensure_ascii=False))
+        tmp.replace(f)
+        self.send(200, json.dumps({"ok": True, "key": key}), TYPES[".json"])
+
+    def post_reply(self, name):
+        """PG11 (G20): a reply in a remark thread. {key, text, now}: appended to answers/thread-<key>.json;
+        `now` wakes the listener (newfolds), otherwise the next `wait` prints it."""
+        d = self.topic(name)
+        try:
+            n = int(self.headers.get("Content-Length", "0"))
+            data = json.loads(self.rfile.read(n)) if 0 < n <= 20_000 else None
+            key, text = str(data["key"]), str(data["text"]).strip()[:4000]
+        except (ValueError, KeyError, TypeError):
+            return self.send(400, "bad request")
+        if d is not None and data.get("delete") and re.match(r"^(\d+-\d+|now\d+)$", key):  # PG11: delete a chat
+            (d / "answers" / f"thread-{key}.json").unlink(missing_ok=True)
+            df = d / "answers" / "dismissed.json"
+            ds = json.loads(df.read_text()) if df.exists() else []
+            if key not in ds:
+                ds.append(key)
+            df.write_text(json.dumps(ds))
+            return self.send(200, json.dumps({"ok": True}), TYPES[".json"])
+        if d is None or not re.match(r"^(\d+-\d+|now\d+)$", key) or not text:
+            return self.send(400, "bad key or empty")
+        (d / "answers").mkdir(exist_ok=True)
+        f = d / "answers" / f"thread-{key}.json"
+        th = json.loads(f.read_text()) if f.exists() else []
+        # fold: sent with a fold request, so the fold prints it as part of the chat (not again as a reply)
+        th.append({"who": "you", "text": text, "at": time.strftime("%Y-%m-%d %H:%M:%S"), "now": bool(data.get("now")), "taken": bool(data.get("fold"))})
+        tmp = f.with_suffix(".tmp")
+        tmp.write_text(json.dumps(th, ensure_ascii=False, indent=1))
+        tmp.replace(f)
+        self.send(200, json.dumps({"ok": True}), TYPES[".json"])
+
     def do_POST(self):
         # Only the page itself may send: another web page in any browser could otherwise
         # post "answers" that the waiting Claude session would take for the user's words.
@@ -280,6 +451,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(400, str(e))
         if len(parts) == 3 and parts[0] == "t" and parts[2] == "reopen":
             return self.post_reopen(parts[1])
+        if len(parts) == 3 and parts[0] == "t" and parts[2] == "fold":
+            return self.post_fold(parts[1])
+        if len(parts) == 3 and parts[0] == "t" and parts[2] == "reply":
+            return self.post_reply(parts[1])
         if parts == ["t", "work", "stop"]:  # K3: stop the Work run after the current phase
             (TOPICS / "work" / "stop-requested").write_text(time.strftime("%Y-%m-%d %H:%M:%S"))
             return self.send(200, json.dumps({"ok": True}), TYPES[".json"])
@@ -356,9 +531,9 @@ def _save(d, j):
             f.unlink(missing_ok=True)
 
 
-def compact(t, f):
+def compact(t, f, take=False):
     """Answers of one round in a few lines: `D1 = A (Do now) · note: …`."""
-    _, j = _load(t)
+    td, j = _load(t)
     qs = {q["id"]: q for q in j["questions"]}
     a = json.loads(Path(f).read_text())
     out = [f"{t} round {a.get('round')} sent {a.get('sent')}"]
@@ -374,6 +549,22 @@ def compact(t, f):
         out.append("COMMIT phases: " + ", ".join(a["commit"]))
     if a.get("general"):
         out.append("general: " + a["general"])
+    for r in a.get("remarks") or []:  # PG9 (G15): remarks on selected sentences
+        sc = r.get("scope", "")
+        where = f"block {sc[2:]}" if sc.startswith("b-") else f"question {sc.upper()}"
+        mode = " [fold into the text]" if r.get("mode") == "fold" else ""
+        out.append(f'remark {r.get("n")}{mode} · {where} >>> "{r.get("quote", "")}" // {r.get("text", "")}')
+    if take:  # PG11: replies in remark threads kept for this Send
+        out += _thread_lines(td, False)
+    if take:  # PG10: remarks of earlier rounds the user asked to fold in later (only `wait` takes them)
+        for f in sorted((td / "answers").glob("fold-*.json")):
+            try:
+                x = json.loads(f.read_text())
+            except ValueError:
+                continue
+            if not x.get("now") and not f.with_suffix(".taken").exists():
+                out.append(_fold_line(td, x))
+                f.with_suffix(".taken").write_text("")
     return "\n".join(out)
 
 
@@ -386,7 +577,7 @@ def _find(items, key, what):
 
 def cli(cmd, args):
     if cmd == "compact":
-        print(compact(args[0], args[1]))
+        print(compact(args[0], args[1], take="--take" in args))
     elif cmd == "status" and not args:  # all topics: the first command of a new session
         for p in topic_dirs():
             try:
@@ -412,7 +603,7 @@ def cli(cmd, args):
                     print(f"  {p['id']}: {p.get('state')} {sum(s['done'] for s in st)}/{len(st)} · {p['title']}")
         for q in j["questions"]:
             if q.get("state") != "resolved":
-                print(f"  open {q['id'].upper()}: {q['title']}" + (" (reopened by you)" if q.get("reopened") else ""))
+                print(f"  open {q['id'].upper()}: {q['title']}" + (f" (depends on {q['follows'].upper()})" if q.get("follows") else "") + (" (reopened by you)" if q.get("reopened") else ""))
         last = sorted((d / "answers").glob("round-[0-9]*.json"), key=lambda p: int(p.stem.split("-")[1]))
         if last:
             print("latest answers:\n" + compact(args[0], last[-1]))
@@ -445,6 +636,15 @@ def cli(cmd, args):
         sys.exit(0 if new else 1)
     elif cmd == "answer":  # <t> <note id> <html>: Claude's answer under a note
         (TOPICS / args[0] / "notes" / f"{args[1]}.reply.html").write_text(args[2])
+        if args[0] == "general":  # PG7 (G13): an answer in General rings by itself
+            try:
+                ab = json.loads((TOPICS / "general" / "notes" / f"{args[1]}.json").read_text()).get("about") or ["btw"]
+            except (OSError, ValueError):
+                ab = ["btw"]
+            ab = ab if isinstance(ab, list) else [ab]
+            what = "a side note" if ab == ["btw"] else ", ".join(TITLE_OF(a) for a in ab)
+            print(_herald("need", f"Claude is ready - General: Claude answered your note about {what}."))
+            _write(ROOT / ".herald-answer", f"{time.time()}\n")
     elif cmd == "doing":  # <t> <text>: what Claude is doing now; "" clears it
         f = TOPICS / args[0] / ".doing"
         f.write_text(args[1]) if args[1].strip() else f.unlink(missing_ok=True)
@@ -492,8 +692,12 @@ def cli(cmd, args):
         sys.exit(1)
     elif cmd == "ask":  # <t> <id> <disc|-> <title> A="label|desc" B*="…" (* = recommended)
         d, j = _load(args[0])
-        opts = []
-        for a in args[4:]:
+        opts, follows, rest = [], None, list(args[4:])
+        if "--follows" in rest:  # PG8 (G14): the question depends on another; built-in last option
+            i = rest.index("--follows")
+            follows = rest[i + 1]
+            del rest[i:i + 2]
+        for a in rest:
             k, _, v = a.partition("=")
             lab, _, desc = v.partition("|")
             o = {"v": k.rstrip("*"), "label": lab}
@@ -502,12 +706,71 @@ def cli(cmd, args):
             if k.endswith("*"):
                 o["rec"] = True
             opts.append(o)
+        if follows:
+            opts.append(_follow_opt(follows))
         q = {"id": args[1], "title": args[3], "state": "open", "options": opts}
+        if follows:
+            q["follows"] = follows
         if args[2] != "-":
             q["disc"] = args[2]
         j["questions"] = [x for x in j["questions"] if x["id"] != args[1]]
         j["questions"].insert(sum(1 for x in j["questions"] if x.get("state") != "resolved"), q)
         _save(d, j)
+    elif cmd == "follows":  # <t> <id> <other>|-: the question depends on <other> (PG8); "-" removes it
+        d, j = _load(args[0])
+        q = _find(j["questions"], args[1], "question")
+        q["options"] = [o for o in q.get("options", []) if not o.get("follows")]
+        if args[2] == "-":
+            q.pop("follows", None)
+        else:
+            q["follows"] = args[2]
+            q["options"].append(_follow_opt(args[2]))
+        _save(d, j)
+    elif cmd == "newfolds":  # <t>: print "fold now" requests nobody took yet, mark them taken (exit 1: none)
+        d, _ = _load(args[0])
+        got = []
+        for f in sorted((d / "answers").glob("fold-*.json")):
+            try:
+                x = json.loads(f.read_text())
+            except ValueError:
+                continue
+            if x.get("now") and not f.with_suffix(".taken").exists():
+                got.append(_fold_line(d, x))
+                f.with_suffix(".taken").write_text("")
+        got += _thread_lines(d, True)
+        if got:
+            print(f"{args[0]}: remark(s) to fold in or reply to now (the round stays open; wait again for the same round)")
+            print("\n".join(got))
+        sys.exit(0 if got else 1)
+    elif cmd == "remark-fold":  # <t> <key> "<what changed>": the remark is folded in (PG10: G18)
+        d, _ = _load(args[0])
+        r = _remark_of(d, args[1])
+        rnd, _, num = args[1].partition("-")
+        fj = d / "answers" / "folds.json"
+        done = json.loads(fj.read_text()) if fj.exists() else []
+        done = [x for x in done if x["key"] != args[1]] + [{
+            "key": args[1], "round": int(rnd) if rnd.isdigit() else None, "n": int(num) if num.isdigit() else None,
+            "scope": r.get("scope", ""), "quote": r.get("quote", ""), "text": r.get("text", ""),
+            "what": args[2], "mode": r.get("mode", "fold"), "at": time.strftime("%Y-%m-%d %H:%M:%S")}]
+        _write(fj, json.dumps(done, ensure_ascii=False, indent=1))
+        for suf in (".json", ".taken"):
+            (d / "answers" / f"fold-{args[1]}{suf}").unlink(missing_ok=True)
+        (d / ".doing").unlink(missing_ok=True)  # the wait that woke Claude set "folding your remark …"
+        print(f'remark {args[1]} folded in; mark the rewritten passage with <span class="folded" data-fold="{args[1]}">…</span>')
+    elif cmd == "thread-answer":  # <t> <key> <html>: Claude's entry in a remark thread (PG11: G20)
+        d, _ = _load(args[0])
+        f = d / "answers" / f"thread-{args[1]}.json"
+        th = json.loads(f.read_text()) if f.exists() else []
+        th.append({"who": "claude", "html": args[2], "at": time.strftime("%Y-%m-%d %H:%M:%S")})
+        _write(f, json.dumps(th, ensure_ascii=False, indent=1))
+        (d / ".doing").unlink(missing_ok=True)
+    elif cmd == "remark-answer":  # <t> <round> <n[,m,…]> <html>: one answer for one or more remarks (PG9: G17)
+        d, _ = _load(args[0])
+        f = d / "answers" / f"remarks-{int(args[1])}.json"  # not round-*.json: that pattern means round files
+        covers = [int(x) for x in args[2].split(",") if x.strip()]
+        cur = json.loads(f.read_text()) if f.exists() else []
+        cur = [x for x in cur if not set(x["covers"]) & set(covers)] + [{"covers": covers, "html": args[3]}]
+        _write(f, json.dumps(cur, ensure_ascii=False, indent=1))
     elif cmd == "set":  # <t> intro|next|title <text>
         d, j = _load(args[0])
         j[args[1]] = args[2]
@@ -580,14 +843,15 @@ def cli(cmd, args):
         if kind not in ("need", "done", "info", "quiet"):
             sys.exit('parley: herald --kind need|done|info|quiet "<one sentence>"')
         text = " ".join(args[2:]).strip()
-        rings = {"off": (), "need": ("need",), "done": ("need", "done"), "all": ("need", "done", "info")}
-        pol = read_settings()["herald_policy"]
-        _write(ROOT / ".herald-last", f"{time.time()} {kind}\n")  # the Stop hook's proof that this turn was labelled
-        if kind in rings.get(pol, ()) and text:
-            import subprocess
-            r = subprocess.run(["herald", text])
-            sys.exit(r.returncode)
-        print(f"herald: not sent ({kind}; policy {pol})")
+        try:  # PG7: a General answer rang a moment ago; do not ring twice for the same turn
+            recent = time.time() - float((ROOT / ".herald-answer").read_text().split()[0]) < 180
+        except (OSError, ValueError, IndexError):
+            recent = False
+        if recent and kind in ("need", "info"):
+            _write(ROOT / ".herald-last", f"{time.time()} {kind}\n")
+            print("herald: not sent (a General answer already rang)")
+        else:
+            print(_herald(kind, text))
     elif cmd == "check":  # resolved questions without a spec reference
         _, j = _load(args[0])
         miss = [q["id"] for q in j["questions"] if q.get("state") == "resolved" and not q.get("spec")]
@@ -595,6 +859,30 @@ def cli(cmd, args):
         sys.exit(1 if miss else 0)
     else:
         sys.exit(f"unknown command {cmd}")
+
+
+def _follow_opt(other):
+    return {"v": "F" + other, "label": f"Resolve according to {other}", "follows": other}
+
+
+def TITLE_OF(topic):
+    """A topic's title for spoken messages (its folder name if it has none)."""
+    try:
+        return json.loads((TOPICS / topic / "discussion.json").read_text()).get("title") or topic
+    except (OSError, ValueError):
+        return topic
+
+
+def _herald(kind, text):
+    """Send one herald message if the policy lets this kind ring (PG5); always marks the turn as labelled."""
+    rings = {"off": (), "need": ("need",), "done": ("need", "done"), "all": ("need", "done", "info")}
+    pol = read_settings()["herald_policy"]
+    _write(ROOT / ".herald-last", f"{time.time()} {kind}\n")  # the Stop hook's proof that this turn was labelled
+    if kind in rings.get(pol, ()) and text:
+        import subprocess
+        r = subprocess.run(["herald", text], capture_output=True, text=True)
+        return (r.stdout or r.stderr).strip() or f"herald: exit {r.returncode}"
+    return f"herald: not sent ({kind}; policy {pol})"
 
 
 if __name__ == "__main__":

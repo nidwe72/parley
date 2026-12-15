@@ -140,6 +140,84 @@ answers, then `wait` again. Do not re-read fragments you do not need.
   it sent. A redraw keeps focus, cursor and scroll position.
 - The server refuses (409) a send for a round that is not the current one
   or was already sent, so a stale page never overwrites earlier answers.
+- **Questions that depend on another** (PG8: G14): `parley.sh ask … --follows
+  K6` (or `parley.sh follows <t> <id> K6|-` for an existing question) stores
+  `follows` and adds a built-in last option "Resolve according to K6"
+  (value `FK6`, dashed, tagged "built in"). While K6 is open, the dependent
+  sits indented under it with ↳ (list and sidebar); its title shows
+  "depends on K6" (a link to K6 that does not toggle the question). When
+  the user picks the built-in option, Claude derives the answer once K6 is
+  decided and resolves it as "follows K6: …". `status` prints "(depends on K6)".
+- **Remarks on selected sentences** (PG9: G15, G17): select at least 3
+  characters in any block or question text (not in the answer form); a
+  "💬 Remark" button appears above the selection. A remark stores the
+  section (`scope`: question id or `b-<block>`), the quote and your text;
+  the quote gets a yellow numbered mark, and the remark box sits under its
+  paragraph (in a table: inside the cell). Drafts are kept like notes
+  (`draft.rmk`), listed in the ✎ Note panel (click = jump), and sent with
+  the round as `remarks`. `wait` prints `remark 1 · block fw-concepts >>>
+  "quote" // text`. Claude answers with `parley.sh remark-answer <t> <round>
+  1,3,4 "<html>"`: one answer may cover several remarks (Claude decides
+  which belong together); it is shown under the first, the others show
+  "answered together with remark 1 ↑". Stored in
+  `answers/remarks-<round>.json` (not `round-*.json`: that pattern means
+  round files). A quote that is no longer found is listed with "sentence
+  changed". "Your notes in this tab" lists each round's remarks with
+  their answers. Marks are matched without whitespace, so a selection
+  across table cells or bold words is found again.
+- **Folding remarks into the text** (PG10: G18): a draft remark has
+  "Answer me" (default) or "Change the text" (`mode: fold`, printed as
+  `remark 1 [fold into the text]`), and "⚡ Change the text now": that sends only
+  this remark at once (`POST /t/<t>/fold` → `answers/fold-now<ms>.json`);
+  every running `wait` of the tab checks `parley.sh newfolds <t>` and
+  returns with "FOLD NOW <key> …" (the round stays open: wait again for
+  the same round). A sent remark keeps "Change the text" (with the next
+  Send: `answers/fold-<round>-<n>.json`, printed by the next `wait` as
+  "fold in (asked later)"; Undo until Claude has it) and "or change it now",
+  in its box and in "Your notes in this tab". Claude rewrites the section,
+  wraps the rewritten passage in `<span class="folded" data-fold="<key>">`
+  and runs `parley.sh remark-fold <t> <key> "<what changed>"` (stored in
+  `answers/folds.json`). The page shows a dotted underline and ✎; hover
+  shows the remark, the sentence before (its quote) and what changed. A
+  marker retires with your next request in that tab (PG12, below;
+  `discuss:foldseen:<t>`); "Show changes from remarks (✎)" under the side
+  buttons shows all again. A folded remark has no yellow mark any more and
+  is listed as "✎ Text changed". A fold that changed nothing (no `span.folded` for its key) shows as a box at the remarked sentence: your remark and Claude's "what"; it retires like a marker. `remark-fold` clears the tab's "working" line. Remarks sent with "Change the text now" belong to no round: "Your notes in this tab" lists them under "Text changed at once" (waiting, being folded, or done with what changed). Only `wait` takes fold requests
+  (`compact --take`); `status` only shows them.
+- **Words: "change the text"** (PG13: G23 A): the page never says "fold in"
+  (it sounded like closing a chat); every label says "change the text"
+  ("⚡ Change the text now", "Change the text from this chat", "✎ Changed
+  from your remark", "Show changes from remarks (✎)"). Commands and files
+  keep the name fold (`remark-fold`, `folds.json`).
+  The draft remark's ⚡ button follows its choice: "⚡ Answer now" or "⚡
+  Change the text now" (`remark.mode`); `wait` prints ANSWER NOW or FOLD
+  NOW. Claude answers either with `remark-fold <t> <key> "<text>"`; for an
+  answer the box shows the text as Claude's reply (no ✎).
+- **Folded-in markers jump and go** (PG12: G22 D): when a fold appears that
+  this browser has not seen, the page opens its section, scrolls to the
+  changed passage (or the no-change box) and highlights it with a soft yellow that fades out in about 4 s (no border); the ✎ hover works
+  then. Your next request in that tab (Send, Send now, Fold in now, a new
+  remark) retires it (`localStorage discuss:foldseen:<t>`: `shown` → `gone`;
+  this replaces the earlier "after the next round" rule). "Show changes from
+  remarks (✎)" brings them back.
+- **Remarks as a micro chat** (PG11: G20): a sent or folded remark box shows
+  its thread (You / Claude with times, "is writing …" while Claude has it)
+  and a Reply field: "➤ Send now" posts it at once (`POST /t/<t>/reply` →
+  `answers/thread-<key>.json`) and wakes the tab's `wait` ("REPLY NOW in
+  thread <key> … || before: … || new: …"); "With next Send" keeps it as a
+  dashed draft (`draft.thr`) that goes with the round and is printed by
+  that `wait` as "reply in thread …". Claude answers with `parley.sh
+  thread-answer <t> <key> "<html>"` (clears the "working" line). A box
+  with a chat does not retire, but a chat folded in after its last
+  entry disappears at once (the changed passage carries the ✎ marker; seen
+  per fold, `key@time`). Text typed in the reply field but not sent goes
+  with the fold as the chat's last entry (`POST /reply {fold: true}`,
+  printed only in the fold line). Each chat has "Change the text from this chat:
+  Now | With next Send" (Now wakes the listener at once; `POST /t/<t>/fold {key}`, also for remarks
+  already folded once): `wait` prints the remark with the whole chat
+  ("|| chat: …"). "Delete chat" removes the thread and hides the box
+  (`answers/dismissed.json`, served as `_dismissed` in `/threads`); the
+  remark stays in "Your notes in this tab". `GET /t/<t>/threads` serves all threads.
 - **Answers as a chat** (PG6: G11): `parley.sh reply <t> <id> <round>`
   appends an answer box marked with its round (`data-round`; older boxes
   are matched by "round n" in their title). The page shows each box under
@@ -219,6 +297,13 @@ it; sessions started outside the workspace folder have no hook (the
 policy still applies to every `parley.sh herald`).
 
 "herald on/off" in the chat = `parley.sh settings herald on|off` (R1).
+
+**Answers in General ring by themselves** (PG7: G13): `parley.sh answer
+general <note> <html>` sends "General: Claude answered your note about
+<topic title>" as kind *need* (through the policy) and marks the turn as
+labelled. For 3 minutes after that, a `herald --kind need|info` is not
+sent again ("a General answer already rang"); *done* still rings. Marker:
+`.herald-answer` (git-ignored).
 
 ## The Work tab (implementation)
 

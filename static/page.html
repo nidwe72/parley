@@ -11,6 +11,7 @@
 <body>
 <nav id="side" aria-label="Contents">
 <div class="side-btns"><button class="btn btn-out btn-sm" id="collapse-all" type="button">Collapse all</button><button class="btn btn-out btn-sm" id="expand-open" type="button">Open questions</button><button class="btn btn-out btn-sm" id="mark-read" type="button">Mark all read</button></div>
+<label class="small2 show-folds"><input type="checkbox" id="show-folds"> Show changes from remarks (✎)</label>
 <div id="side-list"></div>
 </nav>
 <nav id="tabs" class="tabs" aria-label="Topics"></nav>
@@ -69,6 +70,7 @@
 <div id="fab-panel" class="fab-panel" role="dialog" aria-label="Your note to Claude" hidden>
 <div class="d-flex align-items-center"><b>Your note to Claude</b><button type="button" class="btn-close ms-auto" id="fab-close" aria-label="Close"></button></div>
 <textarea class="form-control mt-2" id="fab-n" rows="5" placeholder="Optional: goes with your answers when you send"></textarea>
+<div id="fab-rmk" class="fab-rmk"></div>
 <div class="d-flex align-items-center gap-2 mt-2"><span class="small2">Kept until you send. Esc closes.</span><button class="btn btn-acc btn-sm ms-auto" id="fab-psend" type="button">Send</button></div>
 </div>
 <div id="fab-msg" class="fab-msg" role="status" hidden></div>

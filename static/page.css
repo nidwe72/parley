@@ -208,3 +208,42 @@ tr.dec-new td:first-child{box-shadow:inset 4px 0 0 #d99a00}
 
 /* PG6 (G11): Claude's answer under your note of that round */
 .hist .reply{margin:8px 0 2px 18px}
+
+/* PG8 (G14): dependent questions under the question they follow */
+.accordion-item.dep{margin-left:28px;border-left:3px solid var(--bs-border-color,#ccc)}
+.tag.dep-link{margin-left:8px;cursor:pointer;text-decoration:underline}
+.opt.follows{border-style:dashed}
+
+/* PG9 (G15, G17): remarks on selected sentences */
+mark.rmk{background:#fff2a8;color:inherit;padding:0 1px;border-radius:2px}
+mark.rmk sup{color:#c0392b;font-weight:700}
+.rmk-box{margin:6px 0 10px 18px;border-left:4px solid #f1c40f;background:light-dark(#fffbe6,#2b2610);padding:8px 12px;border-radius:0 6px 6px 0;font-size:.95em}
+.rmk-box textarea{margin:4px 0}
+.rmk-box .reply{margin:8px 0 2px 12px}
+.rmk-btn{position:absolute;z-index:1060;background:#c0392b;color:#fff;border:0;border-radius:16px;padding:4px 12px;font-weight:600;box-shadow:0 2px 6px #0004}
+.fab-rmk{margin-top:8px;max-height:30vh;overflow:auto}
+.fab-rmk .rmk-li{display:block;padding:3px 0;text-decoration:none;color:inherit;border-top:1px solid #0001}
+.rmk-list .rmk-box{margin-left:0}
+
+/* PG10 (G18): remarks folded into the text */
+.rmk-row{display:flex;gap:16px;align-items:center;flex-wrap:wrap}
+span.folded{text-decoration:underline dotted #b8860b;text-underline-offset:3px}
+span.folded sup.fold-ic{color:#b8860b;margin-left:1px}
+span.folded.retired{text-decoration:none}
+span.folded.retired sup.fold-ic{display:none}
+.fold-tip{position:absolute;z-index:1070;max-width:450px;background:light-dark(#fff,#222);border:1px solid #b8860b;border-radius:8px;padding:10px 12px;box-shadow:0 4px 14px #0003;font-size:.92em}
+.fold-tip .fold-before{margin-top:6px;border-top:1px solid #0002;padding-top:6px}
+.show-folds{display:block;margin:6px 0 0 2px}
+mark.rmk.rmk-f{background:light-dark(#f3ead0,#3a3420)}
+
+/* PG11 (G20): remark threads */
+.thread{margin-top:6px}
+.thr{margin:6px 0;padding:6px 10px;border-radius:8px;max-width:88%}
+.thr.me{background:light-dark(#fff,#2a2a2a);border:1px solid #e6d58a}
+.thr.cl{background:light-dark(#eef7f1,#14261b);border-left:4px solid var(--ok);margin-left:auto}
+.thr.draft{border-style:dashed}
+.thr-reply{margin-top:6px}
+
+/* PG12 (G22): the passage a fold just changed flashes once */
+.chg-flash{animation:chg-flash 4s ease-out}
+@keyframes chg-flash{0%,40%{background:light-dark(#fff1b3,#5a4c12)}100%{background:transparent}}

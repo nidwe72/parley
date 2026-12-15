@@ -42,7 +42,18 @@ const clearSent = ids => {
   try { localStorage.setItem(dkey(), JSON.stringify(d)); } catch (e) {}
   draft = d;
 };
-const openQs = d => d.questions.filter(q => q.state !== 'resolved');
+const openQs = d => withDeps(d.questions.filter(q => q.state !== 'resolved'));
+// PG8 (G14): a question that names another in `follows` comes right after it (when both are in the list)
+function withDeps(qs) {
+  const ids = new Set(qs.map(q => q.id)), kids = {}, out = [];
+  qs.forEach(q => { if (q.follows && ids.has(q.follows) && q.follows !== q.id) (kids[q.follows] ||= []).push(q); });
+  const put = (q, seen) => { if (seen.has(q.id)) return; seen.add(q.id); out.push(q); (kids[q.id] || []).forEach(k => put(k, seen)); };
+  const seen = new Set();
+  qs.forEach(q => { if (!(q.follows && ids.has(q.follows) && q.follows !== q.id)) put(q, seen); });
+  qs.forEach(q => put(q, seen));   // cycles: whatever is left, in its own order
+  return out;
+}
+const isDep = q => !!(q.follows && T[cur]?.D?.questions.some(x => x.id === q.follows && x.state !== 'resolved'));
 const sentRound = t => t.answers.some(a => a.round === t.D.round);
 const turn = t => t.D && openQs(t.D).length && !sentRound(t);
 
@@ -170,7 +181,7 @@ const chosen = id => explicit(id) ? draft[id].choice : carried(id)?.choice || nu
 const qState = id => !chosen(id) ? 'open' : draft[id]?.decided ? 'decided' : 'not decided';
 function opts(q, disabled) {
   const c = chosen(q.id), cr = !explicit(q.id) && !disabled && carried(q.id);
-  return (cr ? `<div class="small2 carried">Pre-selected: your choice of round ${cr.round} (not decided). Change it, tick Decided, or send it as it is (Claude sees "unchanged").</div>` : '') + (q.options || []).map(o => `<label class="opt"><input type="radio" name="r-${q.id}" value="${esc(o.v)}"${c === o.v ? ' checked' : ''}${disabled ? ' disabled' : ''}><b>${o.v.length < 3 ? esc(o.v) + ' · ' : ''}${esc(o.label)} ${o.rec ? '<span class="tag ok">recommended</span>' : ''}</b>${o.desc ? `<span class="small2">${esc(o.desc)}</span>` : ''}</label>`).join('');
+  return (cr ? `<div class="small2 carried">Pre-selected: your choice of round ${cr.round} (not decided). Change it, tick Decided, or send it as it is (Claude sees "unchanged").</div>` : '') + (q.options || []).map(o => `<label class="opt${o.follows ? ' follows' : ''}"><input type="radio" name="r-${q.id}" value="${esc(o.v)}"${c === o.v ? ' checked' : ''}${disabled ? ' disabled' : ''}><b>${o.follows ? '↳ ' : o.v.length < 3 ? esc(o.v) + ' · ' : ''}${esc(o.label)} ${o.rec ? '<span class="tag ok">recommended</span>' : ''}${o.follows ? '<span class="tag">built in</span>' : ''}</b>${o.follows ? `<span class="small2">Claude derives the answer once ${esc(o.follows.toUpperCase())} is decided and records it as "follows ${esc(o.follows.toUpperCase())}: …". Until then this question stays open.</span>` : o.desc ? `<span class="small2">${esc(o.desc)}</span>` : ''}</label>`).join('');
 }
 
 // questions grouped by discussion; a heading only when the topic has several
@@ -238,12 +249,12 @@ async function renderNow() {
   $('bg-sec').hidden = !allBg(d).length;
 
   $('open').innerHTML = await grouped(open, async q => { const f = await withBlocks(await fragment('questions', q.id)); return item(q.id,
-    `<span class="qn">${esc(q.id.toUpperCase())}</span>${esc(q.title)}${q._reopen || q.reopened ? '<span class="tag reo">reopened</span>' : ''}<span class="st tag${qState(q.id) === 'decided' ? ' ok' : ''}" id="st-${q.id}">${qState(q.id)}</span>`,
+    `<span class="qn">${isDep(q) ? '↳ ' : ''}${esc(q.id.toUpperCase())}</span>${esc(q.title)}${q.follows ? `<span class="tag dep-link" data-dep="${esc(q.follows)}">depends on ${esc(q.follows.toUpperCase())}</span>` : ''}${q._reopen || q.reopened ? '<span class="tag reo">reopened</span>' : ''}<span class="st tag${qState(q.id) === 'decided' ? ' ok' : ''}" id="st-${q.id}">${qState(q.id)}</span>`,
     (th => th.text + reopenInfo(q, sent) + (th.hist ? `<h3>Earlier rounds</h3>${th.hist}` : ''))(thread(q, f)) +
     `<div class="answer"><b>Your answer</b><div class="opts">${opts(q, sent)}</div>${decidedBox(q, sent)}
      <label class="form-label small2" for="n-${q.id}">Note or question to Claude</label>
      <textarea class="form-control" id="n-${q.id}" data-q="${q.id}" placeholder="Optional">${esc(draft[q.id]?.note || '')}</textarea></div>`,
-    open[0] === q, f); });
+    open[0] === q, f).replace('<div class="accordion-item"', `<div class="accordion-item${isDep(q) ? ' dep' : ''}"`); });
   $('open-sub').textContent = open.length ? `${open.length} open question${open.length > 1 ? 's' : ''}` : 'Nothing open.';
 
   $('res').innerHTML = await grouped(res, async q => { const f = await withBlocks(await fragment('questions', q.id)); return item(q.id,
@@ -261,8 +272,230 @@ async function renderNow() {
   listenLine();
   $('sendmsg').textContent = ''; $('send').dataset.confirm = '';
   progress();
+  applyRemarks(sent);
   if (keep) { const el = $(keep.id); if (el && !el.disabled) { el.focus({preventScroll: true}); try { el.setSelectionRange(keep.s, keep.e); } catch (e) {} window.scrollTo({top: keep.y}); } }
 }
+
+// ---- PG9 (G15, G17): remarks on selected sentences ----
+// A remark = {n, scope, quote, text}; scope is the data-id of the section it sits in (a question
+// id, or b-<block id>). Drafts live in draft.rmk; sent ones in the round's answers (remarks), and
+// Claude's answers in remarkAnswers [{covers:[n,…], html}]: shown under the first remark covered.
+const squash = t => String(t).replace(/\s+/g, '');
+const rmkDrafts = () => Array.isArray(draft.rmk) ? draft.rmk : [];
+function rmkAll(sent) {
+  const out = [];
+  const fo = T[cur].folds || {pending: [], done: []}, isDone = k => fo.done.some(x => x.key === k);
+  for (const a of T[cur].answers || []) for (const r of a.remarks || []) {
+    const k = `${a.round}-${r.n}`; if (isDone(k) || (T[cur].threads?._dismissed || []).includes(k)) continue;   // PG10: folded in, no mark any more
+    const ra = (a.remarkAnswers || []).find(x => (x.covers || []).includes(r.n));
+    out.push({...r, key: `r${k}`, round: a.round, ans: ra, first: ra && ra.covers[0] === r.n, lead: ra && ra.covers[0], fold: fo.pending.find(x => x.key === k)});
+  }
+  for (const x of fo.pending) if (x.remark && !isDone(x.key)) out.push({...x.remark, n: '⚡', key: x.key, nowFold: x});
+  if (!sent) for (const r of rmkDrafts()) out.push({...r, key: `d${r.n}`, draft: true});
+  return out;
+}
+// wrap the text of `quote` inside `box` in <mark>s (several when it crosses elements); returns the marks
+function markQuote(box, quote, key) {
+  const want = squash(quote); if (!want) return [];
+  const map = [], w = document.createTreeWalker(box, NodeFilter.SHOW_TEXT, {acceptNode: n =>
+    n.parentElement.closest('.rmk-box, textarea, .answer, script, style, svg, .closer') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT});
+  let str = '';
+  for (let n; (n = w.nextNode());) for (let i = 0; i < n.data.length; i++) if (!/\s/.test(n.data[i])) { map.push([n, i]); str += n.data[i]; }
+  const at = str.indexOf(want); if (at < 0) return [];
+  const first = map[at], last = map[at + want.length - 1], marks = [];
+  const nodes = [...new Set(map.slice(at, at + want.length).map(m => m[0]))];
+  for (const n of nodes) {
+    const from = n === first[0] ? first[1] : 0, to = n === last[0] ? last[1] + 1 : n.data.length;
+    const r = document.createRange(); r.setStart(n, from); r.setEnd(n, to);
+    const m = document.createElement('mark'); m.className = 'rmk'; m.dataset.r = key;
+    try { r.surroundContents(m); marks.push(m); } catch (e) {}
+  }
+  return marks;
+}
+function rmkBox(r, sent) {
+  const d = document.createElement('div'); d.className = 'rmk-box' + (r.draft ? ' draft' : ''); d.id = 'rb-' + r.key;
+  if (r.draft) d.innerHTML = `<b>Your remark ${r.n}</b> <span class="small2">(draft, sent with the round)</span>
+    <textarea class="form-control" id="rmk-${r.key}" data-rmk="${r.n}" rows="2" placeholder="Your remark">${esc(r.text || '')}</textarea>
+    <div class="rmk-row"><label class="small2"><input type="radio" name="rmode-${r.n}" data-rmode="${r.n}" value="answer"${r.mode !== 'fold' ? ' checked' : ''}> Answer me</label>
+    <label class="small2"><input type="radio" name="rmode-${r.n}" data-rmode="${r.n}" value="fold"${r.mode === 'fold' ? ' checked' : ''}> Change the text</label>
+    <span class="ms-auto"><button type="button" class="btn btn-out btn-sm" data-foldnow="${r.n}"${listen[cur] === 'wait' ? '' : ' title="No session listens on this tab right now: it waits for the next one"'}>⚡ ${r.mode === 'fold' ? 'Change the text now' : 'Answer now'}</button> <a href="#" class="small2" data-rmkdel="${r.n}">Delete</a></span></div>`;
+  else if (r.nowFold) d.innerHTML = `<span class="small2">Remark · sent at ${esc(r.nowFold.at.slice(11, 16))} ${r.nowFold.remark?.mode === 'answer' ? 'to be answered now' : 'to change the text now'}</span><div style="white-space:pre-wrap">${esc(r.text || '')}</div><div class="small2">${r.nowFold.taken ? '<span class="spin-ic">⟳</span> ' + (r.nowFold.remark?.mode === 'answer' ? 'Claude is answering …' : 'Claude is changing the text …') : 'Waiting for a session listening on this tab …'}</div>`;
+  else d.innerHTML = `<span class="small2">Remark ${r.n} · round ${r.round}</span><div style="white-space:pre-wrap">${esc(r.text || '')}</div>` +
+    (r.first ? `<div class="reply"><b>Claude</b>${r.ans.html}</div>` : r.ans ? `<div class="small2">answered together with <a href="#" data-gormk="r${r.round}-${r.lead}">remark ${r.lead}</a> ↑</div>` : r.mode === 'fold' ? '' : '<div class="small2">not answered yet</div>') +
+    (r.mode === 'fold' && !r.ans && !r.fold ? '<div class="small2 mt-1">The text will be changed from it.</div>' : threadHtml(`${r.round}-${r.n}`, sent) + foldCtl(r.round, r.n));
+  return d;
+}
+let rmkLost = [];
+function applyRemarks(sent) {
+  rmkLost = [];
+  for (const r of rmkAll(sent)) {
+    const sec = document.querySelector(`.accordion-collapse[data-id="${CSS.escape(r.scope || '')}"] .accordion-body`);
+    const marks = sec ? markQuote(sec, r.quote, r.key) : [];
+    if (!marks.length) { rmkLost.push(r); continue; }
+    const lastM = marks[marks.length - 1], sup = document.createElement('sup'); sup.textContent = ' ' + r.n; lastM.append(sup);
+    const host = lastM.closest('p, li, td, th, pre, h3, h4, blockquote, .hist, .reply') || lastM.parentElement;
+    if (/^T[DH]$/.test(host.tagName)) host.append(rmkBox(r, sent)); else host.insertAdjacentElement('afterend', rmkBox(r, sent));
+  }
+  foldMarks();
+  rmkPanel();
+}
+// PG10: passages Claude rewrote from a remark carry <span class="folded" data-fold="key">; a quiet ✎,
+// hover shows the remark and the sentence before. PG12 (G22 D): a new fold makes the page jump to it
+// and flash; it is retired by your next request in that tab (seen[key]: 'shown' → 'gone';
+// numbers from the old round rule count as gone).
+const fseenKey = () => `discuss:foldseen:${cur}`;
+const fGone = v => v === 'gone' || typeof v === 'number';
+function retireShown() {   // called on every request: Send, Send now, Fold in now, a new remark
+  let seen = {}; try { seen = JSON.parse(localStorage.getItem(fseenKey()) || '{}'); } catch (e) {}
+  for (const k in seen) if (seen[k] === 'shown') seen[k] = 'gone';
+  try { localStorage.setItem(fseenKey(), JSON.stringify(seen)); } catch (e) {}
+}
+function foldJump(k, scope) {
+  const go = () => { const el = document.querySelector(`span.folded[data-fold="${CSS.escape(k)}"]`) || document.getElementById('fb-' + k);
+    if (!el) return; el.scrollIntoView({block: 'center', behavior: 'smooth'}); el.classList.remove('chg-flash'); void el.offsetWidth; el.classList.add('chg-flash'); };
+  const col = document.querySelector(`.accordion-collapse[data-id="${CSS.escape(scope || '')}"]`);
+  if (col && !col.classList.contains('show')) { document.querySelector(`[data-go="${CSS.escape(scope)}"]`)?.click(); setTimeout(go, 600); } else setTimeout(go, 50);
+}
+function foldMarks() {
+  const fo = T[cur].folds || {done: []}, show = localStorage.getItem('discuss:showfolds') === '1';
+  let seen = {}; try { seen = JSON.parse(localStorage.getItem(fseenKey()) || '{}'); } catch (e) {}
+  let jump = null;
+  // new folds are found in the fold list, not in the page (closed sections are not rendered); newest first
+  // a key can be folded again (a chat folded in): one entry per key, the latest; seen per fold (key@time)
+  const last = new Map(); for (const x of fo.done) last.set(x.key, x);
+  const fid = x => x.key + '@' + x.at, gone = x => fGone(seen[fid(x)] ?? seen[x.key]);
+  for (const x of [...last.values()].reverse()) if (!(fid(x) in seen) && !(x.key in seen && last.get(x.key) === fo.done.find(y => y.key === x.key)) && !(T[cur].threads?._dismissed || []).includes(x.key)) { seen[fid(x)] = 'shown'; jump ||= [x.key, x.scope]; }
+  document.querySelectorAll('span.folded[data-fold]').forEach(sp => {
+    const k = sp.dataset.fold, x = last.get(k);
+    if (!x) return;
+    if (!sp.querySelector('sup.fold-ic')) sp.insertAdjacentHTML('beforeend', '<sup class="fold-ic">✎</sup>');
+    sp.classList.toggle('retired', !show && gone(x));
+  });
+  // a fold that changed nothing has no marked passage: show it as a box at the sentence you remarked on
+  for (const x of last.values()) {
+    if (document.querySelector(`span.folded[data-fold="${CSS.escape(x.key)}"]`) || document.getElementById('fb-' + x.key) || (T[cur].threads?._dismissed || []).includes(x.key)) continue;
+    const sec = document.querySelector(`.accordion-collapse[data-id="${CSS.escape(x.scope || '')}"] .accordion-body`);
+    const marks = sec ? markQuote(sec, x.quote, 'f' + x.key) : [];
+    if (!marks.length) continue;
+    const th = (T[cur].threads || {})[x.key] || [];
+    // a chat keeps its box, unless it was folded in after its last entry (then it goes like any marker)
+    const chatFolded = th.length && String(x.at) >= String(th[th.length - 1].at);
+    const hide = !show && (chatFolded || (gone(x) && !th.length));   // a folded-in chat goes at once; a chat in progress stays
+    marks.forEach(m => m.classList.add('rmk-f'));
+    if (hide) { marks.forEach(m => m.replaceWith(...m.childNodes)); continue; }
+    const host = marks[marks.length - 1].closest('p, li, td, th, pre, h3, h4, blockquote, .hist, .reply') || marks[marks.length - 1].parentElement;
+    const b = document.createElement('div'); b.className = 'rmk-box'; b.id = 'fb-' + x.key;
+    b.innerHTML = `<span class="small2">Your remark · ${esc(String(x.at).slice(0, 16))}</span><div style="white-space:pre-wrap">${esc(x.text)}</div><div class="reply"><b>Claude</b>${x.mode === 'answer' ? '' : '✎ '}${esc(x.what || 'text changed')}</div>` + threadHtml(x.key, sentRound(T[cur]));
+    if (/^T[DH]$/.test(host.tagName)) host.append(b); else host.insertAdjacentElement('afterend', b);
+  }
+  try { localStorage.setItem(fseenKey(), JSON.stringify(seen)); } catch (e) {}
+  if (jump) foldJump(...jump);
+  const sw = $('show-folds'); if (sw) sw.checked = show;
+}
+const foldTip = Object.assign(document.createElement('div'), {className: 'fold-tip', hidden: true});
+document.body.append(foldTip);
+document.addEventListener('mouseover', e => {
+  const sp = e.target.closest('span.folded[data-fold]:not(.retired)');
+  if (!sp) { if (!e.target.closest('.fold-tip')) foldTip.hidden = true; return; }
+  const x = (T[cur].folds?.done || []).find(y => y.key === sp.dataset.fold); if (!x) return;
+  foldTip.innerHTML = `<b>✎ Changed from your remark${x.n ? ' ' + x.n : ''}</b> <span class="small2">(${x.round ? 'round ' + x.round : 'sent at once'}, ${esc(x.at.slice(0, 16))})</span><br><i>"${esc(x.text)}"</i>` +
+    `<div class="small2 fold-before">Before: "${esc(x.quote)}"</div>` + (x.what ? `<div class="small2">${esc(x.what)}</div>` : '');
+  const rc = sp.getBoundingClientRect();
+  Object.assign(foldTip.style, {top: (rc.bottom + window.scrollY + 6) + 'px', left: Math.max(8, Math.min(rc.left + window.scrollX, window.innerWidth - 460)) + 'px'});
+  foldTip.hidden = false;
+});
+document.addEventListener('shown.bs.collapse', () => foldMarks());
+document.addEventListener('change', e => { if (e.target.id === 'show-folds') { localStorage.setItem('discuss:showfolds', e.target.checked ? '1' : '0'); foldMarks(); } });
+async function foldAsk(ds) {
+  retireShown();
+  // PG11: text typed in a chat's reply field goes with the fold (part of the chat Claude folds in)
+  const fk = ds.foldlater || ds.foldlaternow, w = fk ? ((readDraft(cur).thrw || {})[fk] || '').trim() : '';
+  if (w) {
+    const r0 = await fetch(base() + 'reply', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({key: fk, text: w, now: !!ds.foldlaternow, fold: true})});
+    if (!r0.ok) { alert('Could not send (' + r0.status + ').'); return; }
+    const tw = readDraft(cur).thrw || {}; delete tw[fk]; setDraft('thrw', null, tw);
+    T[cur].threads = await fetchJ(base() + 'threads', true).catch(() => T[cur].threads);
+  }
+  let body;
+  if (ds.foldnow) {
+    const r = rmkDrafts().find(x => x.n === +ds.foldnow); if (!r) return;
+    if (!(r.text || '').trim()) { alert('Write your remark first.'); return; }
+    body = {now: true, remark: {scope: r.scope, quote: r.quote, text: r.text, mode: r.mode === 'fold' ? 'fold' : 'answer'}};
+  } else {
+    body = {key: ds.foldlater || ds.foldlaternow || ds.foldundo, now: !!ds.foldlaternow, undo: !!ds.foldundo};
+  }
+  const r = await fetch(base() + 'fold', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+  if (!r.ok) { alert(r.status === 409 ? 'Claude is already working on it.' : 'Could not send (' + r.status + ').'); return; }
+  if (ds.foldnow) setDraft('rmk', null, rmkDrafts().filter(x => x.n !== +ds.foldnow));
+  T[cur].folds = await fetchJ(base() + 'folds', true); render();
+}
+// PG11 (G20): a remark thread (micro chat). Entries in T[cur].threads[key]; replies kept for the next
+// Send in draft.thr[key] (list), the reply being typed in draft.thrw[key].
+function threadHtml(k, sent) {
+  const th = (T[cur].threads || {})[k] || [], last = th[th.length - 1];
+  const t = s => esc(String(s || '').slice(11, 16));
+  let h = th.map(e => e.who === 'claude' ? `<div class="thr cl"><b>Claude</b> <span class="small2">${t(e.at)}</span><div>${e.html}</div></div>`
+    : `<div class="thr me"><b>You</b> <span class="small2">${t(e.at)}${e.now ? '' : ' · with a Send'}</span><div style="white-space:pre-wrap">${esc(e.text)}</div></div>`).join('');
+  if (last && last.who === 'you') h += `<div class="thr cl"><b>Claude</b> <div class="small2">${last.taken ? '<span class="spin-ic">⟳</span> is writing …' : last.now ? 'waiting for a session listening on this tab …' : 'answers after you send the round'}</div></div>`;
+  const kept = ((draft.thr || {})[k] || []);
+  h += kept.map((x, i) => `<div class="thr me draft"><b>You</b> <span class="small2">draft · goes with your next Send · <a href="#" data-thrdel="${k}|${i}">Delete</a></span><div style="white-space:pre-wrap">${esc(x)}</div></div>`).join('');
+  if (!sent) {
+    const fp = (T[cur].folds?.pending || []).find(x => x.key === k);
+    const fold = !k.startsWith('now') ? '' : fp ? `<span class="small2">${fp.taken ? '<span class="spin-ic">⟳</span> Claude is changing the text …' : fp.now ? 'Change the text now: waiting for a listening session …' : `Text change requested (next Send) · <a href="#" data-foldundo="${k}">Undo</a>`}</span>`
+      : `<span class="small2">Change the text from this chat:</span> <button type="button" class="btn btn-out btn-sm" data-foldlaternow="${k}" title="Sends it at once; the session listening on this tab rewrites the text within minutes">Now</button> <button type="button" class="btn btn-out btn-sm" data-foldlater="${k}" title="Waits until you send the round">With next Send</button>`;
+    h += `<div class="thr-reply"><textarea class="form-control" rows="2" id="thr-${k}" data-thr="${k}" placeholder="Reply">${esc((draft.thrw || {})[k] || '')}</textarea>
+    <div class="rmk-row mt-1"><button type="button" class="btn btn-acc btn-sm" data-thrnow="${k}">➤ Send now</button><button type="button" class="btn btn-out btn-sm" data-thrlater="${k}">With next Send</button>
+    <span class="ms-auto">${fold} <a href="#" class="small2" data-thrkill="${k}">Delete chat</a></span></div></div>`;
+  }
+  return `<div class="thread">${h}</div>`;
+}
+async function threadAct(ds) {
+  const d = readDraft(cur), thr = d.thr || {}, thrw = d.thrw || {};
+  if (ds.thrdel) { const [k, i] = ds.thrdel.split('|'); (thr[k] || []).splice(+i, 1); if (thr[k] && !thr[k].length) delete thr[k]; setDraft('thr', null, thr); return render(); }
+  const k = ds.thrnow || ds.thrlater, text = (thrw[k] || '').trim();
+  if (ds.thrnow && text) retireShown();
+  if (!text) { alert('Write your reply first.'); return; }
+  if (ds.thrlater) { (thr[k] ||= []).push(text); delete thrw[k]; setDraft('thr', null, thr); setDraft('thrw', null, thrw); return render(); }
+  const r = await fetch(base() + 'reply', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({key: k, text, now: true})});
+  if (!r.ok) { alert('Could not send (' + r.status + ').'); return; }
+  delete thrw[k]; setDraft('thrw', null, thrw);
+  T[cur].threads = await fetchJ(base() + 'threads', true); render();
+}
+function foldCtl(round, n) {   // PG10: fold a sent remark in later (also from the notes list)
+  const p = (T[cur].folds?.pending || []).find(x => x.key === `${round}-${n}`), sent = sentRound(T[cur]);
+  if (p) return `<div class="small2 mt-1">${p.taken ? '<span class="spin-ic">⟳</span> Claude is changing the text …' : p.now ? 'Change the text now: waiting for a session listening on this tab …' : `Text change requested (goes with your next Send) · <a href="#" data-foldundo="${round}-${n}">Undo</a>`}</div>`;
+  return `<div class="mt-1"><button type="button" class="btn btn-out btn-sm" data-foldlater="${round}-${n}"${sent ? ' disabled' : ''}>Change the text</button> <span class="small2">goes with your next Send · <a href="#" data-foldlaternow="${round}-${n}">or change it now</a></span></div>`;
+}
+function rmkPanel() {   // the list in the ✎ Note panel
+  const el = $('fab-rmk'); if (!el) return;
+  const ds = rmkDrafts(), lost = new Set(rmkLost.map(r => r.key));
+  el.innerHTML = ds.length ? `<b class="small2">Your remarks (${ds.length})</b>` + ds.map(r => `<a href="#" class="rmk-li" data-gormk="d${r.n}"><b>${r.n}</b> "${esc(r.quote.length > 60 ? r.quote.slice(0, 57) + '…' : r.quote)}"${lost.has('d' + r.n) ? ' <span class="tag">sentence changed</span>' : ''}<span class="small2"> ${esc((r.text || '').slice(0, 60)) || '(no text yet)'}</span></a>`).join('') : '<span class="small2">Select a sentence anywhere to add a remark.</span>';
+  $('fab-note').classList.toggle('has', !!(draft.gen || '').trim() || ds.length > 0);
+}
+// selecting text shows "💬 Remark" above the selection
+const rmkBtn = Object.assign(document.createElement('button'), {type: 'button', className: 'rmk-btn', textContent: '💬 Remark', hidden: true});
+document.body.append(rmkBtn);
+let rmkSel = null;
+document.addEventListener('mouseup', () => setTimeout(() => {
+  const sel = window.getSelection(), txt = sel && !sel.isCollapsed ? sel.toString().trim() : '';
+  const an = sel && sel.rangeCount ? sel.getRangeAt(0).commonAncestorContainer : null, el = an && (an.nodeType === 1 ? an : an.parentElement);
+  const sec = el && el.closest('.accordion-collapse[data-id] .accordion-body');
+  if (!txt || txt.length < 3 || !sec || el.closest('.answer, textarea, input, .rmk-box') || sentRound(T[cur]) || view === 'settings') { rmkBtn.hidden = true; rmkSel = null; return; }
+  const rc = sel.getRangeAt(0).getBoundingClientRect();
+  rmkSel = {scope: sec.closest('.accordion-collapse').dataset.id, quote: txt.replace(/\s+/g, ' ').slice(0, 400)};
+  Object.assign(rmkBtn.style, {top: (rc.top + window.scrollY - 40) + 'px', left: (rc.left + window.scrollX + Math.min(rc.width / 2, 200) - 50) + 'px'});
+  rmkBtn.hidden = false;
+}, 10));
+rmkBtn.addEventListener('mousedown', e => e.preventDefault());   // keep the selection
+rmkBtn.addEventListener('click', async () => {
+  if (!rmkSel) return;
+  const ds = rmkDrafts(), n = ds.reduce((m, r) => Math.max(m, r.n), 0) + 1;
+  retireShown();
+  setDraft('rmk', null, [...ds, {n, ...rmkSel, text: ''}]);
+  rmkBtn.hidden = true; rmkSel = null; window.getSelection().removeAllRanges();
+  await render();
+  const t = $('rmk-d' + n); if (t) { t.scrollIntoView({block: 'center'}); t.focus({preventScroll: true}); }
+});
 
 // ---- General tab: notes at any time (about a topic, a new topic, or by the way) ----
 function renderGeneral(keep) {
@@ -465,9 +698,18 @@ function jobsBox() {
 }
 // round 35: the free notes you sent with a round, with Claude's answer, newest first
 function roundNotes() {
-  const rs = (T[cur]?.answers || []).filter(a => (a.general || '').trim()).sort((a, b) => b.round - a.round).slice(0, 6);
-  if (!rs.length) return '';
-  return `<div class="tnotes" id="tnotes-round"><b>Your notes in this tab</b>` + rs.map((a, i) => `<details class="hist"${i === 0 ? ' open' : ''}><summary><span class="small2">Round ${a.round} · ${esc(a.sent || '')}</span> <span class="tag${a.reply ? ' ok' : ''}">${a.reply ? 'answered' : 'not answered yet'}</span> <span class="sx">${esc(a.general.trim().split('\n').pop().slice(0, 70))}</span></summary><div style="white-space:pre-wrap">${esc(a.general.trim())}</div>${a.reply ? `<div class="reply"><b>Claude</b>${a.reply}</div>` : ''}</details>`).join('') + `</div>`;
+  const rs = (T[cur]?.answers || []).filter(a => (a.general || '').trim() || (a.remarks || []).length).sort((a, b) => b.round - a.round).slice(0, 6);
+  // PG10: remarks sent with "Fold in now" belong to no round: listed on their own, newest first
+  const fo = T[cur]?.folds || {pending: [], done: []};
+  const nows = [...fo.pending.filter(x => x.remark).map(x => ({...x.remark, at: x.at, wait: x.taken ? '⟳ Claude is changing the text …' : 'Waiting for a session listening on this tab …'})),
+                ...fo.done.filter(x => x.key.startsWith('now'))].sort((a, b) => String(b.at).localeCompare(String(a.at)));
+  const nowHtml = nows.length ? `<details class="hist"${!rs.length ? ' open' : ''}><summary><span class="small2">Text changed at once</span> <span class="sx">${nows.length} remark${nows.length > 1 ? 's' : ''}</span></summary><div class="rmk-list">` +
+    nows.map(x => `<div class="rmk-box"><span class="small2">${esc(String(x.at).slice(0, 16))} · "${esc(x.quote.length > 70 ? x.quote.slice(0, 67) + '…' : x.quote)}"</span><div style="white-space:pre-wrap">${esc(x.text)}</div><div class="small2">${x.wait ? x.wait : '✎ ' + esc(x.what || 'text changed')}</div></div>`).join('') + '</div></details>' : '';
+  if (!rs.length && !nowHtml) return '';
+  const rl = a => (a.remarks || []).length ? `<div class="rmk-list">` + a.remarks.map(r => { const ra = (a.remarkAnswers || []).find(x => (x.covers || []).includes(r.n));
+    const fd = (T[cur].folds?.done || []).find(x => x.key === `${a.round}-${r.n}`);
+    return `<div class="rmk-box"><a href="#" class="small2" data-gormk="r${a.round}-${r.n}">Remark ${r.n} · "${esc(r.quote.length > 70 ? r.quote.slice(0, 67) + '…' : r.quote)}"</a><div style="white-space:pre-wrap">${esc(r.text)}</div>${fd ? `<div class="small2">✎ Text changed${fd.what ? ': ' + esc(fd.what) : ''}</div>` : ra ? (ra.covers[0] === r.n ? `<div class="reply"><b>Claude</b>${ra.html}</div>` : `<div class="small2">answered together with remark ${ra.covers[0]}</div>`) : '<div class="small2">not answered yet</div>'}${fd ? '' : foldCtl(a.round, r.n)}</div>`; }).join('') + '</div>' : '';
+  return `<div class="tnotes" id="tnotes-round"><b>Your notes in this tab</b>` + rs.map((a, i) => `<details class="hist"${i === 0 ? ' open' : ''}><summary><span class="small2">Round ${a.round} · ${esc(a.sent || '')}</span> <span class="tag${a.reply ? ' ok' : ''}">${a.reply ? 'answered' : 'not answered yet'}</span> <span class="sx">${esc((a.general || '').trim().split('\n').pop().slice(0, 70) || (a.remarks || []).length + ' remark' + ((a.remarks || []).length > 1 ? 's' : ''))}</span></summary><div style="white-space:pre-wrap">${esc((a.general || '').trim())}</div>${a.reply ? `<div class="reply"><b>Claude</b>${a.reply}</div>` : ''}${rl(a)}</details>`).join('') + nowHtml + `</div>`;
 }
 function topicNotes() {
   const ns = notesAbout(cur).slice(0, 8);
@@ -489,7 +731,7 @@ function side(open, res, sent, ovs) {
   const a = (id, k, t, d) => `<a href="#c-${id}" data-go="${id}"><span class="k">${esc(k)}</span><span>${esc(t)}${fresh.has(id) ? ` <span class="nw${fresh.get(id) === 'changed' ? ' chg' : ''}">${esc(fresh.get(id))}</span>` : ''}</span>${d ? `<span class="d">${d}</span>` : ''}</a>`;
   const byDisc = (qs, mark) => ds.map(x => {
     const mine = qs.filter(q => !multi || (q.disc || '') === x.id);
-    return mine.length ? (multi ? `<div class="side-disc">${esc(x.title)}</div>` : '') + mine.map(q => a(q.id, q.id.toUpperCase(), q.title, mark(q))).join('') : '';
+    return mine.length ? (multi ? `<div class="side-disc">${esc(x.title)}</div>` : '') + mine.map(q => a(q.id, (isDep(q) && q.state !== 'resolved' ? '↳ ' : '') + q.id.toUpperCase(), q.title, mark(q))).join('') : '';
   }).join('');
   $('side-list').innerHTML =
     (ovs.length ? `<h4><a href="#ov-sec">Where we stand</a></h4>` + ovs.map(b => a('b-' + b.id, '★', b.title)).join('') : '') +
@@ -523,7 +765,7 @@ function fab() {
   $('fab-send').title = $('send').textContent;
   $('fab-badge').textContent = work ? n : `${n}/${open.length}`;
   $('fab-badge').hidden = !work && !open.length;
-  $('fab-note').classList.toggle('has', !!(draft.gen || '').trim());
+  rmkPanel();
   if (document.activeElement !== $('fab-n')) $('fab-n').value = draft.gen || '';
 }
 const closeNote = () => { $('fab-panel').hidden = true; };
@@ -669,6 +911,10 @@ function clearChoice(id) {
 }
 document.addEventListener('input', e => {
   const t = e.target;
+  if (t.dataset.thr) { const w = readDraft(cur).thrw || {}; w[t.dataset.thr] = t.value; setDraft('thrw', null, w); return; }
+  if (t.dataset.rmode) { setDraft('rmk', null, rmkDrafts().map(r => r.n === +t.dataset.rmode ? {...r, mode: t.value} : r));
+    const b = document.querySelector(`[data-foldnow="${t.dataset.rmode}"]`); if (b) b.textContent = t.value === 'fold' ? '⚡ Change the text now' : '⚡ Answer now'; return; }
+  if (t.dataset.rmk) { setDraft('rmk', null, rmkDrafts().map(r => r.n === +t.dataset.rmk ? {...r, text: t.value} : r)); rmkPanel(); return; }
   if (t.dataset.q) setDraft(t.dataset.q, 'note', t.value);
   if (t.id === 'n-gen' || t.id === 'fab-n') { setDraft('gen', null, t.value); const o = $(t.id === 'n-gen' ? 'fab-n' : 'n-gen'); if (o) o.value = t.value; fab(); }
 });
@@ -683,6 +929,13 @@ document.addEventListener('shown.bs.collapse', e => {
 });
 document.addEventListener('hidden.bs.collapse', e => { const id = e.target.dataset.id; openSet.delete(id);
   if (id === 'b-decisions' && decHi[cur]) { decHi[cur].clear(); e.target.querySelectorAll('.dec-new').forEach(r => r.classList.remove('dec-new')); } });
+// PG8: "depends on K6" sits inside a question's header button. Bootstrap's toggle listens on the
+// document in the capture phase, so this listens on the window (earlier) and stops the event there.
+window.addEventListener('click', e => {
+  const dl = e.target.closest('[data-dep]'); if (!dl) return;
+  e.preventDefault(); e.stopPropagation();
+  const el = $('c-' + dl.dataset.dep); if (el) reveal(el.closest('.accordion-item'));
+}, true);
 document.addEventListener('click', e => {
   const gt = e.target.closest('[data-gotab]'); if (gt) { e.preventDefault(); switchTo(gt.dataset.gotab); return; }
   if (e.target.closest('[data-settings]')) { openSettings(); return; }
@@ -691,6 +944,15 @@ document.addEventListener('click', e => {
   const c = e.target.closest('[data-close]');
   if (c) { const el = $('c-' + c.dataset.close); bootstrap.Collapse.getOrCreateInstance(el, {toggle: false}).hide(); el.closest('.accordion-item').scrollIntoView({block: 'nearest'}); return; }
   const cc = e.target.closest('[data-clear]'); if (cc) { e.preventDefault(); clearChoice(cc.dataset.clear); return; }
+  const rd = e.target.closest('[data-rmkdel]'); if (rd) { e.preventDefault(); setDraft('rmk', null, rmkDrafts().filter(r => r.n !== +rd.dataset.rmkdel)); render(); return; }
+  const tk = e.target.closest('[data-thrkill]');
+  if (tk) { e.preventDefault(); if (!confirm('Delete this chat? The remark box disappears; the remark stays in Your notes.')) return;
+    fetch(base() + 'reply', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({key: tk.dataset.thrkill, text: '-', delete: true})})
+      .then(async () => { T[cur].threads = await fetchJ(base() + 'threads', true); render(); }); return; }
+  const tb2 = e.target.closest('[data-thrnow], [data-thrlater], [data-thrdel]'); if (tb2) { e.preventDefault(); threadAct(tb2.dataset); return; }
+  const fb = e.target.closest('[data-foldnow], [data-foldlater], [data-foldlaternow], [data-foldundo]');
+  if (fb) { e.preventDefault(); foldAsk(fb.dataset); return; }
+  const gr = e.target.closest('[data-gormk]'); if (gr) { e.preventDefault(); const m = document.querySelector(`mark.rmk[data-r="${gr.dataset.gormk}"]`); if (m) { reveal(m.closest('.accordion-item') || m); setTimeout(() => m.scrollIntoView({block: 'center'}), 420); } return; }
   const g = e.target.closest('[data-go]');
   if (g) { e.preventDefault(); const el = $('c-' + g.dataset.go); if (el) reveal(el.closest('.accordion-item')); return; }
   const l = e.target.closest('a[href^="#"]');
@@ -738,8 +1000,11 @@ $('send').addEventListener('click', async () => {
     return;
   }
   b.dataset.confirm = '';
-  if (!open.length && !(draft.gen || '').trim()) { $('sendmsg').textContent = 'Write a note first.'; return; }
+  const rmks = rmkDrafts().filter(r => (r.text || '').trim());
+  const kept = Object.entries(draft.thr || {}).flatMap(([k, xs]) => xs.map(text => ({key: k, text})));
+  if (!open.length && !(draft.gen || '').trim() && !rmks.length && !kept.length) { $('sendmsg').textContent = 'Write a note first.'; return; }
   const body = {round: D().round, answers: {}, general: draft.gen || ''};
+  if (rmks.length) body.remarks = rmks.map(({n, scope, quote, text, mode}) => ({n, scope, quote, text, mode: mode === 'fold' ? 'fold' : 'answer'}));
   for (const q of open) {
     const c = chosen(q.id), dec = !!(c && draft[q.id]?.decided), note = draft[q.id]?.note || '', cr = carried(q.id);
     const x = body.answers[q.id] = {title: q.title, choice: c, decided: dec, note};
@@ -747,10 +1012,14 @@ $('send').addEventListener('click', async () => {
     if (q._reopen) x.reopened = true;                                     // G5
   }
   try {
+    retireShown();
+    for (const x of kept) await fetch(base() + 'reply', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({...x, now: false})});
+    if (kept.length) body.replies = kept.length;
     const r = await fetch(base() + 'answers', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
     if (r.status === 409) { $('sendmsg').textContent = 'This round was already sent (from another page?). Your input is kept; reload to see the current state.'; return; }
     if (!r.ok) throw new Error(r.status);
-    clearSent([...open.map(q => q.id), 'gen']);
+    clearSent([...open.map(q => q.id), 'gen', 'rmk', 'thr']);
+    T[cur].threads = await fetchJ(base() + 'threads', true).catch(() => T[cur].threads);
     T[cur].answers = await fetchJ(base() + 'answers', true); await render();
   } catch (e) { $('sendmsg').textContent = 'Sending failed (' + e.message + '). Is the discussion server running?'; }
 });
@@ -760,6 +1029,8 @@ async function load(id) {
   t.D = await fetchJ(`/t/${id}/discussion.json`, true);
   t.answers = await fetchJ(`/t/${id}/answers`, true);
   t.jobs = await fetchJ(`/t/${id}/jobs.json`, true).catch(() => []);
+  t.folds = await fetchJ(`/t/${id}/folds`, true).catch(() => ({pending: [], done: []}));
+  t.threads = await fetchJ(`/t/${id}/threads`, true).catch(() => ({}));
   // PG2 (G5, R3): a question you reopened is open at once; Claude's next CLI call folds it in
   for (const rid of await fetchJ(`/t/${id}/reopens`, true).catch(() => [])) {
     const q = t.D.questions.find(x => x.id === rid);
