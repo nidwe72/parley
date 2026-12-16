@@ -321,3 +321,8 @@ mark.rmk mark.rmk > sup::after{content:","}
 .ph-t1{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.ph-st{white-space:nowrap}.ph-sz{text-align:right;font-size:15px}
 .ph-r>.ph-t1{grid-column:4;grid-row:1;padding-top:4px}.ph-r>.ph-main{grid-column:4/-1;grid-row:2;padding-top:0}.ph-r>.ph-box{grid-row:1/span 2}.ph-r>.ph-tog{grid-row:1}.ph-r>.ph-id{grid-row:1}
 @media(max-width:700px){.ph-r>.ph-st{grid-column:5;grid-row:1}.ph-r>.ph-sz{grid-column:3/-1;grid-row:2;font-size:14px}.ph-r>.ph-main{grid-column:3/-1;grid-row:3}}   /* narrow: the time line gets its own row, still one line */
+
+/* PG25 (G60 A): an open entry whose text changed: soft blue until you have looked at it, then it fades */
+.accordion-item.chg-open > .accordion-collapse > .accordion-body{background:light-dark(#e3f0ff,#13263d);box-shadow:inset 4px 0 0 light-dark(#3b82f6,#60a5fa)}
+.accordion-item.chg-done > .accordion-collapse > .accordion-body{animation:chg-fade 2s ease-out}
+@keyframes chg-fade{0%{background:light-dark(#e3f0ff,#13263d)}100%{background:transparent}}

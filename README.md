@@ -122,7 +122,12 @@ answers, then `wait` again. Do not re-read fragments you do not need.
 - **Marks** (PG3: G6, G8): **new** (red) = a section you have never
   opened; **changed** (blue) = its text differs from when you last opened
   it. Both show in the header and in the sidebar until you open the
-  section; "Mark all read" clears both for the tab. Opening counts, also
+  section; an entry that is **open** while its text changes (PG25: G60 A)
+  keeps the blue "changed" mark, a soft blue background and its sidebar
+  mark until you have looked at it: after your next scroll, key, click or
+  touch it counts as seen once part of it has been in the middle of the
+  window for about 3 s (or at once when you click in it); then the blue
+  fades; "Mark all read" clears both for the tab. Opening counts, also
   through a sidebar click or a tab restoring its open sections (G3). The
   browser keeps per topic the fingerprint of the last open
   (`discuss:seen2:<t>`) and whether it was ever opened
@@ -519,6 +524,8 @@ from General" shows "Chat in General (n entries) · reply there" under such a no
 
 **Typed replies go with Send** (PG24, G57 A): a chat reply that is only typed into a reply box (not yet "Send now" or "With next Send") is sent with the main Send of the tab (round Send, and in General the note Send), as if "With next Send" had been pressed; the box is emptied.
 
+**Answers end the working state** (PG25, G59 A): `remark-answer`, `remark-noted`, `thread-answer`, `remark-fold` and `noteanswer` end the working sign at once. When nothing of the sent round is left (every remark answered or noted, its note answered, every question note replied to with `reply`, no decided question still unresolved), they also start the next round and print `round N settled: next round M`; then no `round` call is needed.
+
 **Reply link** (PG21, G49 A): a note chat with no entries, no kept draft and no typed text shows only a
 small "↩ Reply" link under Claude's answer; a click opens the reply box (for this page view). A chat with
 entries (or a kept draft) is always open. "Delete chat" removes the entries and goes back to the link (the
@@ -688,7 +695,7 @@ at each larger step; it shows whether or not a wait runs, for 3 h at most.
 
 ```
 projects/<project>/<topic>/
-  discussion.json        title, intro, round, overview[], discussions[], questions[]
+  discussion.json        title, intro, round, overview[], discussions[], questions[]; optional pos (tab position: smaller = further left, right after General; topics without pos follow, by folder name)
   blocks/<id>.html       overview and background blocks (HTML fragments)
   questions/<id>.html    explanation of one question (HTML fragment)
   answers/round-<n>.json written by the page on "Send"

@@ -65,7 +65,17 @@ def topic_dirs():
     """Real topic folders, sorted; symlinks (old names) are left out."""
     if not TOPICS.exists():
         return []
-    return sorted(p for p in TOPICS.iterdir() if p.is_dir() and not p.is_symlink() and p.name != "archive" and TOPIC_RE.match(p.name))
+    return sorted((p for p in TOPICS.iterdir() if p.is_dir() and not p.is_symlink() and p.name != "archive" and TOPIC_RE.match(p.name)),
+                  key=lambda p: (_pos(p), p.name))
+
+
+def _pos(p: Path) -> float:
+    """Tab position: "pos" in discussion.json (smaller = further left; General stays first on the page); none = after all set ones, by folder name."""
+    try:
+        v = json.loads((p / "discussion.json").read_text()).get("pos")
+        return float(v) if v is not None else 1e9
+    except (OSError, ValueError, TypeError):
+        return 1e9
 
 
 def stamp(folder: Path) -> float:
@@ -334,6 +344,44 @@ def read_services() -> list:
     except (OSError, ValueError):
         return []
 
+
+
+def _settle(d: Path, rnd=None) -> None:
+    """PG25 (G59 A): an answer to a remark or chat ends the working sign; when nothing of the
+    sent round is left (all remarks answered or noted, its note answered, no question note
+    without a reply, no decided question still open) the next round starts."""
+    (d / ".doing").unlink(missing_ok=True)
+    try:
+        j = json.loads((d / "discussion.json").read_text())
+        n = j["round"]
+        if rnd is not None and int(rnd) != n:
+            return
+        a = json.loads((d / "answers" / f"round-{n}.json").read_text())
+    except (OSError, ValueError, KeyError, TypeError):
+        return
+    rf = d / "answers" / f"remarks-{n}.json"
+    covered = {c for x in (json.loads(rf.read_text()) if rf.exists() else []) for c in x.get("covers", [])}
+    if any(int(r.get("n", 0)) not in covered for r in a.get("remarks") or []):
+        return
+    if (a.get("general") or "").strip() and not (d / "answers" / f"round-{n}.reply.html").exists():
+        return
+    qs = {q["id"]: q for q in j.get("questions", [])}
+    for qid, x in (a.get("answers") or {}).items():
+        q = qs.get(qid)
+        if not q or q.get("state") == "resolved":
+            continue
+        if x.get("decided"):
+            return
+        if (x.get("note") or "").strip():
+            qf = d / "questions" / f"{qid}.html"
+            if f'data-round="{n}"' not in (qf.read_text() if qf.exists() else ""):
+                return
+    with _lock(d):
+        j = json.loads((d / "discussion.json").read_text())
+        if j["round"] == n:
+            j["round"] += 1
+            _save(d, j)
+            print(f"round {n} settled: next round {j['round']}")
 
 def listening(folder: Path) -> str:
     """'wait' while a `parley.sh wait` for this topic runs (topics/<t>/.listener holds its pid),
@@ -1055,8 +1103,8 @@ def cli(cmd, args):
         _write(fj, json.dumps(done, ensure_ascii=False, indent=1))
         for suf in (".json", ".taken"):
             (d / "answers" / f"fold-{args[1]}{suf}").unlink(missing_ok=True)
-        (d / ".doing").unlink(missing_ok=True)  # the wait that woke Claude set "folding your remark …"
         print(f'remark {args[1]} folded in; mark the rewritten passage with <span class="folded" data-fold="{args[1]}">…</span>')
+        _settle(d, rnd if rnd.isdigit() else -1)  # PG25 (G59 A); also ends the sign set by the wait
     elif cmd == "thread-answer":  # <t> <key> <html>: Claude's entry in a remark thread (PG11: G20)
         d, _ = _load(args[0])
         if not re.match(THREAD_KEY, args[1]):
@@ -1066,7 +1114,7 @@ def cli(cmd, args):
         th = json.loads(f.read_text()) if f.exists() else []
         th.append({"who": "claude", "html": args[2], "at": time.strftime("%Y-%m-%d %H:%M:%S")})
         _write(f, json.dumps(th, ensure_ascii=False, indent=1))
-        (d / ".doing").unlink(missing_ok=True)
+        _settle(d, args[1].split("-")[0] if re.match(r"^\d+-\d+$", args[1]) else -1)  # PG25 (G59 A)
     elif cmd == "rewrite":  # <t> <target> "<html>": PG22 (G50 C): rewrite a note answer or a chat reply, no ring
         if len(args) != 3:
             sys.exit('parley: rewrite <t> n-<round> | gn-<note id> | <chat key>:answer | <chat key>:<entry> "<html>"')
@@ -1120,6 +1168,7 @@ def cli(cmd, args):
         cur = json.loads(f.read_text()) if f.exists() else []
         cur = [x for x in cur if not set(x["covers"]) & set(covers)] + [{"covers": covers, "html": args[3]}]
         _write(f, json.dumps(cur, ensure_ascii=False, indent=1))
+        _settle(d, args[1])  # PG25 (G59 A)
     elif cmd == "remark-noted" and len(args) == 2:  # <t> <now-key>: a remark sent "⚡ Send now" (PG14)
         d, _ = _load(args[0])
         r = _remark_of(d, args[1])
@@ -1139,6 +1188,7 @@ def cli(cmd, args):
         cur = json.loads(f.read_text()) if f.exists() else []
         cur = [x for x in cur if not set(x["covers"]) & set(covers)] + [{"covers": covers, "html": "", "noted": True}]
         _write(f, json.dumps(cur, ensure_ascii=False, indent=1))
+        _settle(d, args[1])  # PG25 (G59 A)
     elif cmd == "set":  # <t> intro|next|title <text>
         d, j = _load(args[0])
         j[args[1]] = args[2]
@@ -1184,6 +1234,7 @@ def cli(cmd, args):
             sys.exit(f"parley: round {args[1]} of {args[0]} has no note to answer")
         _write(a.with_suffix(".reply.html"), args[2])
         print(f"answered the note of round {args[1]}")
+        _settle(d, args[1])  # PG25 (G59 A)
     elif cmd == "close":  # <t> [--force]: archive a finished topic (R1): hidden from the tabs, kept
         d, j = _load(args[0])
         if j.get("kind") in ("general", "work"):

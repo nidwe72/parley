@@ -130,11 +130,13 @@ function item(id, head, body, open, content, mark) {
   const show = open || openSet.has(id);
   const h = hash(String(content ?? body).replace(/\.svg\?[^"']*/g, '.svg')), seen = seenGet(), op = openedGet();   // the diagram cache key (topic stamp) is not content
   hashes[id] = h;
-  if (show) markOpened(id, h);
+  let chgOpen = false;   // PG25 (G60 A): an open entry whose text changed keeps its mark until you have looked at it
+  if (show && op[id] && seen[id] && seen[id] !== h && mark === undefined) { chgOpen = true; fresh.set(id, 'changed'); head += '<span class="new chg">changed</span>'; }
+  else if (show) markOpened(id, h);
   else if (mark !== undefined) { if (mark) { fresh.set(id, mark); head += `<span class="new">${esc(mark)}</span>`; } }   // generated blocks bring their own mark
   else if (!op[id]) { fresh.set(id, 'new'); head += '<span class="new">new</span>'; }
   else if (seen[id] !== h) { fresh.set(id, 'changed'); head += '<span class="new chg">changed</span>'; }
-  return `<div class="accordion-item" id="it-${id}"><h3 class="accordion-header m-0 secnote-h"><button class="accordion-button${show ? '' : ' collapsed'}" type="button" data-bs-toggle="collapse" data-bs-target="#c-${id}" aria-expanded="${show}">${head}</button><a href="#" class="secnote" data-secnote="${id}" title="A remark about this whole section">✎ note</a></h3>
+  return `<div class="accordion-item${chgOpen ? ' chg-open' : ''}" id="it-${id}"><h3 class="accordion-header m-0 secnote-h"><button class="accordion-button${show ? '' : ' collapsed'}" type="button" data-bs-toggle="collapse" data-bs-target="#c-${id}" aria-expanded="${show}">${head}</button><a href="#" class="secnote" data-secnote="${id}" title="A remark about this whole section">✎ note</a></h3>
 <div id="c-${id}" class="accordion-collapse collapse${show ? ' show' : ''}" data-id="${id}"><div class="accordion-body"><button type="button" class="closer" data-close="${id}" title="Close" aria-label="Close this section"></button>${body}<div class="secnote-end"><a href="#" class="small2" data-secnote="${id}">✎ note on this section</a></div></div></div></div>`;
 }
 
@@ -1475,12 +1477,42 @@ const spy = new IntersectionObserver(es => {
     document.querySelectorAll('#side-list a').forEach(a => a.classList.toggle('active', a.dataset.go === id));
   }
 }, {rootMargin: '-20% 0px -70% 0px'});
-const spyAll = () => { spy.disconnect(); document.querySelectorAll('.accordion-item').forEach(i => spy.observe(i)); };
+// PG25 (G60 A): a changed open entry counts as seen after about 3 s in view (or a click in it);
+// then its mark goes, the sidebar entry too, and the highlight fades.
+const chgTimers = new Map();
+function chgSeen(it) {
+  if (!it.classList.contains('chg-open')) return;
+  const id = it.querySelector('.accordion-collapse')?.dataset.id; if (!id) return;
+  markOpened(id, hashes[id]); fresh.delete(id);
+  it.classList.remove('chg-open'); it.classList.add('chg-done');
+  it.querySelectorAll(':scope > .accordion-header .new.chg').forEach(x => x.remove());
+  document.querySelectorAll(`#side-list a[data-go="${CSS.escape(id)}"] .nw.chg`).forEach(x => x.remove());
+}
+// Only your own action counts (a scroll, key, click or touch after the change), not a redraw
+// that happens to leave the entry on screen while you are away.
+const chgVis = new Set(); let chgActed = false, chgKnown = new Set();
+const chgArm = it => { if (chgActed && chgVis.has(it) && !chgTimers.has(it)) chgTimers.set(it, setTimeout(() => { chgTimers.delete(it); chgSeen(it); }, 3000)); };
+const chgSpy = new IntersectionObserver(es => {
+  for (const en of es) {
+    const it = en.target;
+    if (en.isIntersecting) { chgVis.add(it); chgArm(it); }
+    else { chgVis.delete(it); if (chgTimers.has(it)) { clearTimeout(chgTimers.get(it)); chgTimers.delete(it); } }
+  }
+}, {rootMargin: "-15% 0px -15% 0px"});   // any part of it in the middle of the window
+for (const t of ['wheel', 'keydown', 'mousedown', 'touchmove']) addEventListener(t, () => { if (!chgVis.size) { chgActed = true; return; } chgActed = true; chgVis.forEach(chgArm); }, {passive: true, capture: true});
+document.addEventListener('click', e => { const it = e.target.closest?.('.accordion-item.chg-open'); if (it) chgSeen(it); });
+const spyAll = () => { spy.disconnect(); chgSpy.disconnect(); chgTimers.forEach(clearTimeout); chgTimers.clear(); chgVis.clear();
+  const ids = [...document.querySelectorAll('.accordion-item.chg-open')].map(i => i.id + ':' + (hashes[i.id.slice(3)] || ''));
+  if (ids.some(x => !chgKnown.has(x))) chgActed = false;   // a new change: wait for your next action
+  chgKnown = new Set(ids);
+  document.querySelectorAll('.accordion-item').forEach(i => spy.observe(i));
+  document.querySelectorAll('.accordion-item.chg-open').forEach(i => chgSpy.observe(i)); };
 $('mark-read').addEventListener('click', () => {
   try { const s = seenGet(); Object.assign(s, hashes); localStorage.setItem(skey(), JSON.stringify(s));
     const o = openedGet(); for (const k of Object.keys(hashes)) o[k] = 1; localStorage.setItem(okey(), JSON.stringify(o));
     if (D()?.questions) localStorage.setItem(dckey(), JSON.stringify(D().questions.filter(q => q.state === 'resolved').map(q => q.id))); } catch (e) {}
   fresh.clear(); document.querySelectorAll('.new,.nw').forEach(x => x.remove());
+  document.querySelectorAll('.chg-open').forEach(x => x.classList.remove('chg-open'));   // PG25
 });
 $('collapse-all').addEventListener('click', () => { document.querySelectorAll('.accordion-collapse.show').forEach(el => bootstrap.Collapse.getOrCreateInstance(el, {toggle: false}).hide());
   document.querySelectorAll('#open .ph.open').forEach(el => phShow(el, false)); });   // PG16: phase rows too
