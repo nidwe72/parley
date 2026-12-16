@@ -638,6 +638,13 @@ async function foldAsk(ds, el) {
   holdNext = ds.foldnow && key && box ? [{sel: '#rb-' + CSS.escape(key), top: btop}, ...chain] : chain; render();
 }
 // PG11 (G20): a remark thread (micro chat). Entries in T[cur].threads[key]; replies kept for the next
+// PG24 (G57 A): a chat reply that is only typed (draft.thrw) goes with the main Send, as if "With next Send" had been pressed
+function promoteTyped() {
+  const d = readDraft(cur), thr = d.thr || {}, thrw = d.thrw || {}; let n = 0;
+  for (const [k, v] of Object.entries(thrw)) { const t = (v || '').trim(); if (t) { (thr[k] ||= []).push(t); delete thrw[k]; n++; } }
+  if (n) { setDraft('thr', null, thr); setDraft('thrw', null, thrw); }
+  return n;
+}
 // Send in draft.thr[key] (list), the reply being typed in draft.thrw[key].
 function threadHtml(k, sent, foldAll) {   // foldAll (PG22): "Change the text" also for remarks sent with a round
   const th = (T[cur].threads || {})[k] || [], last = th[th.length - 1];
@@ -791,6 +798,7 @@ document.addEventListener('click', async e => {
   if (e.target.id !== 'g-send') return;
   const text = (draft.gtext || '').trim();
   // PG20: chat replies kept "With next Send" go with this Send (also without a new note)
+  promoteTyped();
   const kept = Object.entries(draft.thr || {}).flatMap(([k, xs]) => xs.map(t => ({key: k, ...kx(t)})));
   if (!text && kept.length) {
     try {
@@ -1503,6 +1511,7 @@ $('send').addEventListener('click', async () => {
   }
   b.dataset.confirm = '';
   const rmks = rmkDrafts().filter(r => (r.text || '').trim());
+  promoteTyped();
   const kept = Object.entries(draft.thr || {}).flatMap(([k, xs]) => xs.map(t => ({key: k, ...kx(t)})));
   if (!open.length && !(draft.gen || '').trim() && !rmks.length && !kept.length) { $('sendmsg').textContent = 'Write a note first.'; return; }
   const body = {round: D().round, answers: {}, general: draft.gen || ''};

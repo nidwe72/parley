@@ -517,6 +517,8 @@ in a General note chat and prints, after the new notes, a header line and
 General Send, also when the note box is empty). A topic tab's "Your notes
 from General" shows "Chat in General (n entries) · reply there" under such a note.
 
+**Typed replies go with Send** (PG24, G57 A): a chat reply that is only typed into a reply box (not yet "Send now" or "With next Send") is sent with the main Send of the tab (round Send, and in General the note Send), as if "With next Send" had been pressed; the box is emptied.
+
 **Reply link** (PG21, G49 A): a note chat with no entries, no kept draft and no typed text shows only a
 small "↩ Reply" link under Claude's answer; a click opens the reply box (for this page view). A chat with
 entries (or a kept draft) is always open. "Delete chat" removes the entries and goes back to the link (the
