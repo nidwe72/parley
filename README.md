@@ -102,13 +102,16 @@ answers, then `wait` again. Do not re-read fragments you do not need.
   stamp; a redrawn image keeps its old height until it is loaded (PG22b).
 - **Every redraw keeps the place** (PG22b, G55 A); see "Keeping the place" below.
 - **Floating Send and Note** (G9, G10): two buttons stacked in the right
-  margin, on every topic tab and in Work until sent. "➤ Send" (badge:
+  margin, on every topic tab and in Work until sent, and in General (G62 A). "➤ Send" (badge:
   answered / open questions; in Work "▶ Start" with the number selected)
   does exactly what the Send button at the bottom does, including "Send
   anyway"; its messages show above the buttons. "✎ Note" or the key **N**
   (when not typing) opens the general note as a panel where you are; it
   edits the same draft as the note box at the bottom (a dot on the button
-  shows a draft), Esc closes it. In General, N jumps to the note box. The
+  shows a draft), Esc closes it. In General (G62 A) "➤ Send" sends the
+  General note (no badge) and "✎ Note" opens the same panel on the General
+  note's draft, with a line naming what is ticked under "About" (ticked at
+  the top); a message such as "tick About" shows above the buttons. The
   page keeps a strip on the right free (128 px, 76 px on narrow windows,
   where the buttons shrink), so the buttons never cover text.
 - **Listening line** (under the status): "● Claude is listening" while a

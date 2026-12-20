@@ -782,7 +782,7 @@ function renderGeneral(keep) {
   applyRemarks(false);   // PG22 (G50 C): remarks on the answers (sent "now" only)
   if (keep) { const el = $(keep.id); if (el) { el.focus({preventScroll: true}); try { el.setSelectionRange(keep.s, keep.e); } catch (e) {} } }
 }
-document.addEventListener('input', e => { if (e.target.id === 'g-text') setDraft('gtext', null, e.target.value); });
+document.addEventListener('input', e => { if (e.target.id === 'g-text') { setDraft('gtext', null, e.target.value); fab(); } });
 document.addEventListener('change', e => {
   if (!e.target.dataset.about) return;   // About: several entries; "By the way" alone excludes the others
   const v = e.target.dataset.about, on = e.target.checked;
@@ -1256,9 +1256,18 @@ function sideNotes() {
 // PG1 (G9, G10): floating Send and Note, stacked in the right margin; the note opens as a
 // panel where you are (key N); it edits the same draft as the General note box below.
 function fab() {
-  const d = D(), sent = sentRound(T[cur]), gen = d.kind === 'general';
-  $('fab').hidden = !!(gen || sent);
+  const d = D(), gen = d.kind === 'general', sent = !gen && sentRound(T[cur]);
+  $('fab').hidden = !!sent;   // G62 A: also shown in General
   if ($('fab').hidden) { closeNote(); return; }
+  if (gen) {   // General: Send = the note box's Send, the panel edits the General note (draft.gtext)
+    $('fab-send').firstChild.textContent = '➤ Send'; $('fab-send').title = 'Send your General note';
+    $('fab-badge').hidden = true;
+    const ab = (draft.about || []).map(id => T[id]?.D?.title || ({'new': 'New topic', btw: 'By the way'})[id] || id);
+    $('fab-rmk').innerHTML = `<span class="small2">About: ${ab.length ? esc(ab.join(', ')) : '<i>nothing ticked yet</i>'} (<a href="#general:g-about">change at the top</a>)</span>`;
+    $('fab-note').classList.toggle('has', !!(draft.gtext || '').trim());
+    if (document.activeElement !== $('fab-n')) $('fab-n').value = draft.gtext || '';
+    return; }
+  $('fab-msg').textContent = $('sendmsg').textContent; $('fab-msg').hidden = !$('sendmsg').textContent;   // drop a General message when back in a topic
   const work = d.kind === 'work', open = openQs(d);
   const n = work ? (draft.sel || []).length : open.filter(q => chosen(q.id)).length;
   const conf = $('send').dataset.confirm === '1';
@@ -1271,13 +1280,16 @@ function fab() {
 }
 const closeNote = () => { $('fab-panel').hidden = true; };
 function toggleNote(show = $('fab-panel').hidden) {
-  if (D()?.kind === 'general') { const t = $('g-text'); if (t) { reveal(t); t.focus({preventScroll: true}); } return; }
   if ($('fab').hidden) return;
   $('fab-panel').hidden = !show;
-  if (show) { $('fab-n').value = draft.gen || ''; $('fab-n').focus(); }
+  if (show) fab();
+  if (show) { $('fab-n').value = (D()?.kind === 'general' ? draft.gtext : draft.gen) || ''; $('fab-n').focus(); }
 }
-$('fab-send').addEventListener('click', () => $('send').click());
-$('fab-psend').addEventListener('click', () => $('send').click());
+const fabSend = () => {   // G62: in General the note box's Send; its message (e.g. "tick About") shows at the buttons too
+  const gen = D()?.kind === 'general'; (gen ? $('g-send') : $('send'))?.click();
+  if (gen) { const m = $('g-msg')?.textContent || ''; $('fab-msg').textContent = m; $('fab-msg').hidden = !m; } };
+$('fab-send').addEventListener('click', fabSend);
+$('fab-psend').addEventListener('click', fabSend);
 $('fab-note').addEventListener('click', () => toggleNote());
 $('fab-close').addEventListener('click', closeNote);
 new MutationObserver(() => { $('fab-msg').textContent = $('sendmsg').textContent; $('fab-msg').hidden = !$('sendmsg').textContent; fab(); })
@@ -1419,6 +1431,7 @@ document.addEventListener('input', e => {
     const b = document.querySelector(`[data-foldnow="${t.dataset.rmode}"]`); if (b) b.textContent = t.value === 'fold' ? '⚡ Change the text now' : t.value === 'note' ? '⚡ Send now' : '⚡ Answer now'; return; }
   if (t.dataset.rmk) { setDraft('rmk', null, rmkDrafts().map(r => r.n === +t.dataset.rmk ? {...r, text: t.value} : r)); rmkPanel(); return; }
   if (t.dataset.q) setDraft(t.dataset.q, 'note', t.value);
+  if (t.id === 'fab-n' && D()?.kind === 'general') { setDraft('gtext', null, t.value); const g = $('g-text'); if (g) g.value = t.value; fab(); return; }   // G62
   if (t.id === 'n-gen' || t.id === 'fab-n') { setDraft('gen', null, t.value); const o = $(t.id === 'n-gen' ? 'fab-n' : 'n-gen'); if (o) o.value = t.value; fab(); }
 });
 window.addEventListener('storage', e => { if (e.key === dkey()) loadDraft(); });  // another open page typed
