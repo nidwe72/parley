@@ -694,6 +694,13 @@ sets the text with `parley.sh doing <topic> "<text>"` and should do so
 at each larger step; it shows whether or not a wait runs, for 3 h at most.
 `parley.sh doing <topic> ""` or `parley.sh round <topic>` clears it.
 
+**Right after Send (g63 A):** the page bridges the gap until `wait` picks the input up (both poll every
+2 s): after any Send (round or Start, remarks, chat replies, "now" remarks and chat replies, a General
+note) the line reads "⟳ Sent, waiting for Claude …" and the tab shows ⟳ (not General) until Claude's own
+text arrives: the `doing` text changes, the listening `wait` returns, or the topic changes after the
+first poll past the Send (an answer, the next round). If no session is listening it reads "○ Sent, but
+no Claude session is listening …" instead. Page-only state: a reload drops it.
+
 ## A topic
 
 ```

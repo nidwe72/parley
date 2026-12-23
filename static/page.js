@@ -203,7 +203,7 @@ function tabs() {
   const html = order.map(id => {
     const t = T[id]; if (!t?.D) return '';
     const n = openQs(t.D).length;
- const busy = doingMap[id] && id !== 'general' ? ' <span class="spin-ic" title="Claude is working on this">⟳</span>' : '';
+ const busy = (doingMap[id] || sentWait[id] && listen[id] === 'wait') && id !== 'general' ? ' <span class="spin-ic" title="Claude is working on this">⟳</span>' : '';
     const nj = (jobsMap[id] || []).length;
     const bg = nj ? ` <span class="bgjob" title="${nj} background job${nj > 1 ? 's' : ''} running">◷ ${nj}</span>` : '';
     const nw = t.D.kind === 'work' ? (t.D.phases || []).filter(waits).length : 0;   // PG15 (G32 A)
@@ -635,6 +635,7 @@ async function foldAsk(ds, el) {
   const r = await fetch(base() + 'fold', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
   if (!r.ok) { alert(r.status === 409 ? 'Claude is already working on it.' : 'Could not send (' + r.status + ').'); return; }
   const key = (await r.json().catch(() => ({}))).key;
+  if (ds.foldnow || ds.foldlaternow) markSent();
   if (ds.foldnow) setDraft('rmk', null, rmkDrafts().filter(x => x.n !== +ds.foldnow));
   T[cur].folds = await fetchJ(base() + 'folds', true);
   holdNext = ds.foldnow && key && box ? [{sel: '#rb-' + CSS.escape(key), top: btop}, ...chain] : chain; render();
@@ -689,7 +690,7 @@ async function threadAct(ds, el) {
   if (ds.thrlater) { (thr[k] ||= []).push(text); delete thrw[k]; setDraft('thr', null, thr); setDraft('thrw', null, thrw); holdNext = chain; await render(); focusField('thr-' + k, 'tr-' + k); return; }
   const r = await fetch(base() + 'reply', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({key: k, text, now: true})});
   if (!r.ok) { alert('Could not send (' + r.status + ').'); return; }
-  delete thrw[k]; setDraft('thrw', null, thrw);
+  delete thrw[k]; setDraft('thrw', null, thrw); markSent();
   T[cur].threads = await fetchJ(base() + 'threads', true); holdNext = chain; await render(); focusField('thr-' + k, 'tr-' + k);   // chat on: the reply field keeps the focus
 }
 function foldCtl(round, n) {   // PG10: fold a sent remark in later (also from the notes list)
@@ -805,7 +806,7 @@ document.addEventListener('click', async e => {
   if (!text && kept.length) {
     try {
       for (const x of kept) { const r = await fetch(base() + 'reply', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({...x, now: false})}); if (!r.ok) throw new Error(r.status); }
-      clearSent(['thr']); T[cur].threads = await fetchJ(base() + 'threads', true); await render();
+      clearSent(['thr']); markSent(); T[cur].threads = await fetchJ(base() + 'threads', true); await render();
     } catch (err) { $('g-msg').textContent = 'Sending failed (' + err.message + ').'; }
     return;
   }
@@ -820,7 +821,7 @@ document.addEventListener('click', async e => {
     const r = await fetch(base() + 'notes', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({about: ab, text})});
     if (!r.ok) throw new Error(r.status);
     for (const x of kept) await fetch(base() + 'reply', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({...x, now: false})});
-    clearSent(['gtext', 'about', 'thr']);
+    clearSent(['gtext', 'about', 'thr']); markSent();
     if (kept.length) T[cur].threads = await fetchJ(base() + 'threads', true).catch(() => T[cur].threads);
     T[cur].notes = await fetchJ(base() + 'notes', true); await render();
   } catch (err) { $('g-msg').textContent = 'Sending failed (' + err.message + ').'; }
@@ -1155,6 +1156,17 @@ function decisions(res, hi = new Set()) {
 
 // whether a Claude session is waiting for this topic (discuss.sh wait writes topics/<t>/.listener)
 let listen = {}, doingMap = {}, jobsMap = {}, services = [];
+// G63 A: right after a Send (round, remarks, chat replies, General note) the page shows "sent, waiting for
+// Claude" at once (wait and the page each poll every 2 s) until Claude's own text arrives: the doing text
+// changes, the wait that listened returns, or the topic changes after the first poll past the Send
+let sentWait = {};
+function markSent() { sentWait[cur] = {doing: doingMap[cur] || '', wait: listen[cur] === 'wait', at: Date.now(), stamp: null}; tabs(); listenLine(); }
+function sentCheck(topics, t0) {
+  for (const [id, w] of Object.entries(sentWait)) {
+    if (!(id in topics) || (doingMap[id] || '') !== w.doing || (w.wait && listen[id] !== 'wait') || (w.stamp !== null && topics[id] !== w.stamp)) delete sentWait[id];
+    else if (w.stamp === null && t0 > w.at) w.stamp = topics[id];   // the topic with your Send in it
+  }
+}
 // round 34: like the Claude console ("2 background agents running"): one bar at the bottom, apart from ⟳
 function jobsBar() {
   // PG19 (G45 A): the TOTAL, grouped like the Claude console counts it: implementation phases (jobs of
@@ -1221,6 +1233,10 @@ function listenLine() {
   const el = $('listen'); if (!el || !cur || !T[cur]?.D) return;
   const on = listen[cur], sent = sentRound(T[cur]);
   // K1: one state at a time; "working" only from what Claude sets (discuss.sh doing)
+  if (sentWait[cur]) { const on = listen[cur] === 'wait' || doingMap[cur];   // G63 A
+    el.className = 'listen ' + (on ? 'working' : 'off');
+    el.textContent = on ? '⟳ Sent, waiting for Claude' + (doingMap[cur] ? ' (now: ' + doingMap[cur] + ')' : '') + ' …'
+      : `○ Sent, but no Claude session is listening. Your input is saved; tell a Claude session "continue parley ${cur}".`; return; }
   if (doingMap[cur]) { el.className = 'listen working'; el.textContent = '⟳ Claude is working on this: ' + doingMap[cur] + '.'; return; }
   el.className = 'listen ' + (on === 'busy' ? 'working' : on ? 'on' : 'off');
   el.textContent = on === 'busy' ? '⟳ Claude has your answers and is working on them' + (doingMap[cur] ? ': ' + doingMap[cur] : '.') : on ? '● Claude is listening.' 
@@ -1541,7 +1557,7 @@ $('send').addEventListener('click', async () => {
       const r = await fetch(base() + 'answers', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({round: D().round, answers: {}, start: sel, commit, push, general: draft.gen || ''})});
       if (r.status === 409) { $('sendmsg').textContent = 'Already started from another page.'; return; }
       if (!r.ok) throw new Error(r.status);
-      clearSent(['sel', 'commit', 'push', 'gen', 'selby']);
+      clearSent(['sel', 'commit', 'push', 'gen', 'selby']); markSent();
       T[cur].answers = await fetchJ(base() + 'answers', true); await render();
     } catch (e) { $('sendmsg').textContent = 'Sending failed (' + e.message + ').'; }
     return;
@@ -1574,7 +1590,7 @@ $('send').addEventListener('click', async () => {
     const r = await fetch(base() + 'answers', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
     if (r.status === 409) { $('sendmsg').textContent = 'This round was already sent (from another page?). Your input is kept; reload to see the current state.'; return; }
     if (!r.ok) throw new Error(r.status);
-    clearSent([...open.map(q => q.id), 'gen', 'rmk', 'thr']);
+    clearSent([...open.map(q => q.id), 'gen', 'rmk', 'thr']); markSent();
     T[cur].threads = await fetchJ(base() + 'threads', true).catch(() => T[cur].threads);
     T[cur].answers = await fetchJ(base() + 'answers', true); await render();
   } catch (e) { $('sendmsg').textContent = 'Sending failed (' + e.message + '). Is the discussion server running?'; }
@@ -1599,10 +1615,11 @@ async function load(id) {
 
 async function poll() {
   try {
-    const {topics, tool, listening, doing, jobs, services: svs, settings: sst} = await fetchJ('/api/stamps', true);
+    const t0 = Date.now(), {topics, tool, listening, doing, jobs, services: svs, settings: sst} = await fetchJ('/api/stamps', true);
     const setChanged = lastSettings !== null && sst !== lastSettings; lastSettings = sst;
     if (setChanged || !settings) settings = await fetchJ('/api/settings', true).catch(() => settings);   // changed on another page or by the CLI
     listen = listening || {}; doingMap = doing || {}; jobsMap = jobs || {}; services = svs || [];
+    sentCheck(topics, t0);
     if (lastTool !== null && tool !== lastTool) { location.reload(); return; }
     lastTool = tool;
     order = Object.keys(topics).sort((a, b) => (b === 'general') - (a === 'general'));  // General first
