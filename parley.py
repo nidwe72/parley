@@ -793,6 +793,10 @@ def _q(r):  # a remark's quote; PG14 (G26 A): an empty quote = a remark about th
     return f'"{r["quote"]}"' if r.get("quote") else "(whole section)"
 
 
+CHECK_LEVELS = ("L1", "L2", "L3", "L4")  # impl-speed S1: L2 fast gate, L3 full gate, L4 release gate
+CP_STATES = ("planned", "running", "green", "red")
+
+
 def _find(items, key, what):
     for x in items:
         if x["id"] == key:
@@ -847,6 +851,9 @@ def cli(cmd, args):
                     st = p.get("steps", [])
                     w = f" ({p['wait'].get('reason')})" if p.get("wait") else ""
                     print(f"  {p['id']}: {p.get('state')}{w} {sum(s['done'] for s in st)}/{len(st)} · {p['title']}")
+            for c in j.get("checkpoints", []):
+                if c.get("state") != "green":
+                    print(f"  check point {c['id']}: {c.get('state')} · {c.get('level')} after {' + '.join(c.get('after', []))}" + (f" · {c['result']}" if c.get("result") else ""))
         for q in j["questions"]:
             if q.get("state") != "resolved":
                 print(f"  open {q['id'].upper()}: {q['title']}" + (f" (depends on {q['follows'].upper()})" if q.get("follows") else "") + (" (reopened by you)" if q.get("reopened") else ""))
@@ -978,6 +985,13 @@ def cli(cmd, args):
                 ph["findings_file"] = f.name
             elif what == "report":
                 ph["report"] = args[2]
+            elif what == "level":  # impl-speed S1: the phase's minimum check level (L1..L4; "-" removes it)
+                if len(args) < 3 or args[2] not in CHECK_LEVELS + ("-",):
+                    sys.exit("parley: phase <id> level L1|L2|L3|L4|-")
+                if args[2] == "-":
+                    ph.pop("check_level", None)
+                else:
+                    ph["check_level"] = args[2]
             else:
                 sys.exit(f"parley: unknown phase command '{what}'")
             _save(d, j)
@@ -1010,6 +1024,80 @@ def cli(cmd, args):
             j["select"] = {"n": time.time(), "ids": sorted(ids, key=order.index)}
             _save(d, j)
         print("ticked in the Work tab: " + ", ".join(j["select"]["ids"]))
+    elif cmd == "checkpoint":  # impl-speed S1: one gate run after a group of phases; work/discussion.json "checkpoints"
+        # <id> add <topic> <level> "<after ids comma>" "<why>" | state planned|running|green|red ["<result>"] | remove | show
+        if len(args) < 2:
+            sys.exit('parley: checkpoint <id> add <topic> <level> "<after ids>" "<why>" | state planned|running|green|red ["<result>"] | remove | show')
+        d = TOPICS / "work"
+        with _lock(d):
+            d, j = _load("work")
+            cps = j.setdefault("checkpoints", [])
+            cp = next((c for c in cps if c["id"] == args[0]), None)
+            what = args[1]
+            if what == "add":  # also updates an existing check point (state and result stay)
+                if len(args) < 6:
+                    sys.exit('parley: checkpoint <id> add <topic> <level> "<after ids comma>" "<why>"')
+                if args[3] not in CHECK_LEVELS:
+                    sys.exit("parley: level must be one of " + "|".join(CHECK_LEVELS))
+                by = {p["id"]: p for p in j.get("phases", [])}
+                after = [a.strip() for a in args[4].replace("+", ",").split(",") if a.strip()]
+                bad = [a for a in after if a not in by]
+                if not after or bad:
+                    sys.exit("parley: no phase " + ", ".join(bad) if bad else "parley: name the phases it checks")
+                if cp is None:
+                    cp = {"id": args[0], "state": "planned"}
+                    cps.append(cp)
+                cp.update(kind="checkpoint", topic=args[2], level=args[3], after=after, why=args[5])
+                low = [a for a in after if by[a].get("check_level", "L1") > args[3]]
+                if low:  # the group's highest level rules (S1); warn, do not refuse
+                    print(f"parley: note: {', '.join(low)} ask{'s' if len(low) == 1 else ''} for a higher level than {args[3]}; the group's highest level should rule")
+            elif cp is None:
+                sys.exit(f"parley: no checkpoint '{args[0]}'")
+            elif what == "state":
+                if len(args) < 3 or args[2] not in CP_STATES:
+                    sys.exit("parley: checkpoint <id> state " + "|".join(CP_STATES) + ' ["<result>"]')
+                cp["state"] = args[2]
+                if len(args) > 3:
+                    cp["result"] = args[3]
+                elif args[2] in ("planned", "running"):
+                    cp.pop("result", None)  # a new run: the old result no longer holds
+                cp["at"] = time.time()
+            elif what == "remove":
+                cps.remove(cp)
+            elif what == "show":
+                print(json.dumps(cp, indent=1, ensure_ascii=False))
+                return
+            else:
+                sys.exit(f"parley: unknown checkpoint command '{what}'")
+            _save(d, j)
+    elif cmd == "gate-report":  # impl-speed r9: the gate reports its own check-point state (README "Gate hook")
+        # <checkpoint id> start "<what runs>" | end <exit code> "<summary>"; never fails the caller: problems go to stderr, exit 0
+        try:
+            if len(args) < 2 or args[1] not in ("start", "end") or (args[1] == "end" and len(args) < 3):
+                raise ValueError('gate-report <checkpoint id> start ["<what runs>"] | end <exit code> ["<summary>"]')
+            d = TOPICS / "work"
+            with _lock(d):
+                d, j = _load("work")
+                cp = next((c for c in j.get("checkpoints", []) if c["id"] == args[0]), None)
+                if cp is None:
+                    raise ValueError(f"no checkpoint '{args[0]}' (nothing recorded)")
+                now = time.time()
+                if args[1] == "start":
+                    cp.update(state="running", at=now, gate_start=now)
+                    cp.pop("result", None)
+                    if len(args) > 2:
+                        cp["gate_run"] = args[2]
+                else:
+                    rc = int(args[2])
+                    mins = (now - cp["gate_start"]) / 60 if cp.get("gate_start") else None
+                    summary = args[3] if len(args) > 3 else ""
+                    took = f" ({mins:.0f} min)" if mins is not None else ""
+                    cp.update(state="green" if rc == 0 else "red", at=now,
+                              result=(summary or ("gate green" if rc == 0 else f"gate red (exit {rc})")) + took + " · reported by the gate")
+                _save(d, j)
+            print(f"parley: check point {args[0]}: {cp['state']}")
+        except Exception as e:  # the gate must never turn red because of parley
+            print(f"parley: gate-report ignored: {e}", file=sys.stderr)
     elif cmd == "uml":  # <t> <id>: render blocks/<id>.puml to blocks/<id>.svg (PlantUML jar of the docs repo)
         import subprocess
         src = TOPICS / args[0] / "blocks" / f"{args[1]}.puml"

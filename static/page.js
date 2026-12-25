@@ -977,6 +977,27 @@ const topicTitle = id => T[id]?.D?.title || id;   // full title as the tabs show
 const tgKey = (part, t) => `_g:${part}:${t}`;
 const tgOpen = (part, t, all, po) => tgKey(part, t) in po ? !!po[tgKey(part, t)] : part === 'ready' || all.some(p => p.topic === t && (p.state === 'running' || waits(p)));   // G44 A: Ready groups open by default
 const STO = {running: 0, waiting: 1, needs: 1, failed: 2};
+// ---- impl-speed S1: check plan. A phase may carry check_level (L1..L4); check points ("checkpoints" in work/discussion.json,
+// not in "phases") are one gate run after a group of phases, at the group's highest level. Not tickable: they run inside the run.
+const CPL = {L1: 'L1: below the fast gate', L2: 'L2: fast gate', L3: 'L3: full gate', L4: 'L4: release gate'};
+const lvBadge = l => l ? `<span class="tag ph-lv ph-lv-${esc(l)}" title="${esc(CPL[l] || 'check level ' + l)}">${esc(l)}</span>` : '';
+const CPS = {planned: ['○', 'planned'], running: ['<span class="spin-ic">⟳</span>', 'running'], green: ['✓', 'green'], red: ['✗', 'red']};
+function cpRow(c) {
+  const [ic, st] = CPS[c.state] || ['○', c.state || 'planned'];
+  return `<div class="ph-cp ph-cp-${esc(c.state || 'planned')}" id="cp-${esc(c.id)}" data-cp="${esc(c.id)}"><span class="cp-ic" aria-hidden="true">${ic}</span>` +
+    `<div class="cp-t"><b>Check point ${esc(c.id)}</b> ${lvBadge(c.level)}${c.title ? ` <span>${esc(c.title)}</span>` : ''} <span class="small2">· after ${esc((c.after || []).join(' + '))}</span>` +
+    `${c.why ? `<div class="cp-why">why: ${esc(c.why)}</div>` : ''}${c.result ? `<div class="cp-res">${esc(c.result)}</div>` : ''}</div><span class="cp-st">${esc(st)}</span></div>`;
+}
+// where a check point shows: right after its after-phase that comes last in run order (the phases list), wherever that phase is listed
+function cpAnchors(all) {
+  const idx = new Map(all.map((p, i) => [p.id, i])), at = new Map(), loose = [];
+  for (const c of D().checkpoints || []) {
+    const a = (c.after || []).filter(x => idx.has(x)).sort((x, y) => idx.get(y) - idx.get(x))[0];
+    if (a == null) { loose.push(c); continue; }
+    if (!at.has(a)) at.set(a, []); at.get(a).push(c);
+  }
+  return {at, loose};
+}
 async function renderWork(sent, keep) {
   const all = phases(), sel = selected(), idx = new Map(all.map((p, i) => [p.id, i]));
   ['ov-sec', 'bg-sec', 'res-sec'].forEach(id => $(id).hidden = true);
@@ -989,6 +1010,7 @@ async function renderWork(sent, keep) {
   const cm = new Set(draft.commit || []), pu = new Set(draft.push || []), po = phoGet(), seen = seenGet(), op = openedGet();
   // PG16 (G38 A): one list, every phase once; ▸ opens its steps, checks, findings, report and commits below the row
   const F = claudeF();   // PG23: one factor for the whole redraw
+  const cpa = cpAnchors(all), cpsAt = id => (cpa.at.get(id) || []).map(cpRow).join('');
   const row = p => {
     const n = (p.steps || []).length, k = (p.steps || []).filter(s => s.done).length;
     const can = !sent && (p.state === 'approved' || p.state === 'failed');
@@ -1004,7 +1026,7 @@ async function renderWork(sent, keep) {
     return `<div class="ph ph-${p.state}${on ? ' open' : ''}" id="ph-${esc(p.id)}" data-ph="${esc(p.id)}"><div class="ph-r">` +
       `<button type="button" class="ph-tog" data-phtog="${esc(p.id)}" aria-expanded="${on}" aria-controls="phb-${esc(p.id)}" title="Steps, checks, findings and report">${on ? '▾' : '▸'}</button>` +
       `<div class="ph-box">${box}</div><b class="ph-id">${esc(p.id)}</b>` +
-      `<div class="ph-t1" title="${esc(p.title)}">${esc(p.title)}${tk}${chg}</div>` +   // PG23: one line (title shortened with "…", state and times whole); the topic is the group heading
+      `<div class="ph-t1" title="${esc(p.title)}">${lvBadge(p.check_level)}${p.check_level ? ' ' : ''}${esc(p.title)}${tk}${chg}</div>` +   // PG23: one line (title shortened with "…", state and times whole); the topic is the group heading
       `<div class="ph-st">${p.state === 'done' ? `<span class="pst">done${p.done_at ? ' ' + doneAt(p.done_at) : ''}</span>` : `<span class="pst">${esc(PH[p.state] || p.state)}</span>${n ? ` <span class="small2">· ${p.state === 'running' ? 'step ' : ''}${k}/${n}</span>` : ''}${p.state === 'running' && realS(p) != null ? ` <span class="small2">· ${fmtDur(realS(p))}</span>` : ''}`}</div><div class="ph-sz">${timeInfo(p, F)}</div>` +
       `<div class="ph-main">${p.current && p.state === 'running' ? `<div class="small2">${esc(p.current)}</div>` : ''}${bar}${by}${waits(p) ? waitLine(p) : ''}<div>${commitInfo(p)}</div>${dep}</div></div>` +
       `<div class="ph-body" id="phb-${esc(p.id)}"${on ? '' : ' hidden'}>${body}</div></div>`;
@@ -1017,9 +1039,9 @@ async function renderWork(sent, keep) {
     const mine = all.filter(p => p.topic === t), dn = mine.filter(p => p.state === 'done').length;
     return `<details class="ph-tg${run ? ' ph-tg-run' : wt ? ' ph-tg-wait' : ''}" id="ph-g-${part}-${esc(t)}" data-tg="${esc(tgKey(part, t))}" data-on="${on ? 1 : 0}"${on ? ' open' : ''}><summary><span class="ph-tgl" title="${esc(topicTitle(t))}"><span class="ph-tt">${esc(topicTitle(t))}</span>` +
       `${part === 'open' ? '' : ` <span class="small2">(${ps.length})</span>`}${run ? ' <span class="ph-tgs ph-tgs-run">▶ running</span>' : ''}${wt ? ' <span class="ph-tgs ph-tgs-wait">⏸ waiting for you</span>' : ''}` +
-      `${part === 'open' ? ` <span class="ph-tgn">· ${dn} of ${mine.length} done</span>` : ''}</span>${part === 'open' ? topicTimes(t, all, F) : ''}</summary><div class="phl">${ps.map(row).join('')}</div></details>`;
+      `${part === 'open' ? ` <span class="ph-tgn">· ${dn} of ${mine.length} done</span>` : ''}</span>${part === 'open' ? topicTimes(t, all, F) : ''}</summary><div class="phl">${ps.map(p => row(p) + cpsAt(p.id)).join('')}</div></details>`;
   }).join('');
-  $('open').innerHTML = `<h3 class="ph-h" id="ph-open">Open (${open.length})</h3><div id="ph-openpart">${groups('open', open) || '<p class="small2">No open phases.</p>'}</div>` +
+  $('open').innerHTML = `<h3 class="ph-h" id="ph-open">Open (${open.length})</h3><div id="ph-openpart">${groups('open', open) || '<p class="small2">No open phases.</p>'}${cpa.loose.map(cpRow).join('')}</div>` +
     (readyL.length ? `<details class="ph-fin" id="ph-ready"${rdyOpen ? ' open' : ''}><summary><h3 class="ph-h">Ready for commit / push (${readyL.length})</h3></summary>${groups('ready', readyL)}</details>` : '') +
     (compL.length ? `<details class="ph-fin" id="ph-completed"${finOpen ? ' open' : ''}><summary><h3 class="ph-h">Completed (${compL.length}) <span class="small2">· newest first</span></h3></summary>${groups('done', compL)}</details>` : '');
   $('open-sub').textContent = `${done} of ${all.length} phases done · ${sel.size} selected`;
@@ -1027,7 +1049,8 @@ async function renderWork(sent, keep) {
     $('open').insertAdjacentHTML('afterbegin', `<div class="mb-3"><button class="btn btn-out" id="stop-run" type="button"${draft.stopreq === D().round ? ' disabled' : ''}>${draft.stopreq === D().round ? 'Stop requested: Claude stops after the current phase' : 'Stop after this phase'}</button></div>`);
   // PG18: the sidebar mirrors it: part -> topic -> phases
   const sideG = (part, list, mark) => byTopic(list).map(([t, ps]) => `<div class="sd-tg"><a href="#ph-g-${part}-${esc(t)}" class="sd-tt">${esc(topicTitle(t))} <span class="d">${ps.length}</span></a>` +
-    ps.map(p => `<a href="#ph-${esc(p.id)}"><span class="k">${esc(p.id)}</span><span>${esc(p.title)}</span><span class="d">${mark(p)}</span></a>`).join('') + '</div>').join('');
+    ps.map(p => `<a href="#ph-${esc(p.id)}"><span class="k">${esc(p.id)}</span><span>${esc(p.title)}</span><span class="d">${mark(p)}</span></a>` +
+      (cpa.at.get(p.id) || []).map(c => `<a href="#cp-${esc(c.id)}" class="sd-cp"><span class="k">${esc(c.id)}</span><span>check point · ${esc(c.level || '')}</span><span class="d">${(CPS[c.state] || ['○'])[0]}</span></a>`).join('')).join('') + '</div>').join('');
   $('side-list').innerHTML = `<h4><a href="#ph-open">Open (${open.length})</a></h4>` + sideG('open', open, p => p.state === 'running' ? '▶' : waits(p) ? '⏸' : sel.has(p.id) ? '☑' : '') +
     (readyL.length ? `<h4><a href="#ph-ready">Ready for commit / push (${readyL.length})</a></h4>` + sideG('ready', readyL, p => cm.has(p.id) || pu.has(p.id) ? '☑' : '✓') : '') +
     (compL.length ? `<h4><a href="#ph-completed">Completed (${compL.length})</a></h4>` + sideG('done', compL, () => '✓') : '');

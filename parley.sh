@@ -20,6 +20,9 @@
 #   parley.sh phase <id> waiting "<reason>" [<topic> [<qid>]] | started-by-claude ["<now>"] | findings <file.md>
 #                    | commit-rule self|tick | commits "<repo> <hash>" …   (PG15)
 #                    | committed | pushed   (PG17: pushed = after a push the user asked for)
+#                    | level L1|L2|L3|L4|-   (impl-speed S1: minimum check level)
+#   parley.sh checkpoint <id> add <topic> <level> "<after ids comma>" "<why>" | state planned|running|green|red ["<result>"] | remove | show
+#   parley.sh gate-report <checkpoint id> start ["<what runs>"] | end <exit code> ["<summary>"]   (called by a gate; never fails)
 #   parley.sh phase-select <id> [<id> …]   tick phases in the user's Work tab (they press Start)
 #   parley.sh job <topic> start|done|fail <id> "<text>"   background job shown in the tab
 #   parley.sh service start <name> "<text>" | stop <name> | list   app server Claude runs (jobs line, PG19)
@@ -103,13 +106,13 @@ case "${1:-}" in
     done
     trap - EXIT; echo "got $(date +%s)" > "$d/.listener"; echo "reading your answers" > "$d/.doing"
     python3 "$DIR/parley.py" compact "$t" "$f" --take; echo "(full: $f)" ;;
-  status|compact|resolve|reply|round|check|doing|phase|phase-select|answer|newnotes|uml|stopped|ask|set|close|reopen|job|noteanswer|settings|herald|follows|remark-answer|remark-noted|remark-fold|newfolds|thread-answer|service|rewrite) python3 "$DIR/parley.py" "$@" ;;
+  status|compact|resolve|reply|round|check|doing|phase|phase-select|checkpoint|gate-report|answer|newnotes|uml|stopped|ask|set|close|reopen|job|noteanswer|settings|herald|follows|remark-answer|remark-noted|remark-fold|newfolds|thread-answer|service|rewrite) python3 "$DIR/parley.py" "$@" ;;
   backup)  # discussions are not in git: tar them (keeps the last 20)
     mkdir -p "$DIR/backups"; f="$DIR/backups/projects-$(date +%Y%m%d-%H%M%S).tar.gz"
     tar -czf "$f" -C "$DIR" --exclude='.listener' projects && echo "$f"
     ls -1t "$DIR"/backups/projects-*.tar.gz | tail -n +21 | xargs -r rm -f ;;
   stop) pkill -f "$DIR/parley.py" && echo stopped || echo "not running" ;;
-  *) sed -n '2,39p' "$0"; exit 1 ;;
+  *) sed -n '2,41p' "$0"; exit 1 ;;
 esac
 exit
 }

@@ -38,7 +38,8 @@ parley/parley.sh wait general [hours]     # General tab: returns new notes
 parley/parley.sh answer general <id> "<html>"
 parley/parley.sh thread-answer <t> <key> "<html>"   # micro chat: <round>-<n> / now… (remarks), note-<round>, gnote-<note id> (PG20)
 parley/parley.sh rewrite <t> n-<round>|gn-<note id>|<chat key>:answer|<chat key>:<i> "<html>"   # rewrite a note answer or chat reply (PG22)
-parley/parley.sh phase <id> state|current|steps|step|check|report|committed|pushed|show …
+parley/parley.sh phase <id> state|current|steps|step|check|report|committed|pushed|level|show …
+parley/parley.sh checkpoint <id> add <topic> <level> "<after ids comma>" "<why>" | state planned|running|green|red ["<result>"] | remove | show
 parley/parley.sh job <t> start <id> "<title>" | done <id> ["<html>"] | fail <id> ["<why>"]   # background jobs
 parley/parley.sh service start <name> "<text>" | stop <name> | list   # app servers Claude runs (jobs line, PG19)
 parley/parley.sh noteanswer <t> <round> "<html>"   # answer the note sent with a round
@@ -344,8 +345,8 @@ run, each with `id`, `topic`, `title`, `deps`, `size`, `state` (`planned`
 `failed`, `needs` = needs the user, `waiting` = waits for the user, PG15) and, while worked on, `steps`,
 `current`, `checks`, `report`. Optional fields (PG15; a phase without them works as before):
 `wait` ({reason, topic, q}), `by_claude`, `findings` + `findings_file`, `commit_rule`, `commits`
-([{repo, hash}]), `pushed` (PG17), `started_at`, `run_since`, `real_s`, `real_partial`, `done_at`; on the Work topic
-itself `select` ({n, ids}). All `phase` commands take the Work topic's file lock (`.lock`), since
+([{repo, hash}]), `pushed` (PG17), `started_at`, `run_since`, `real_s`, `real_partial`, `done_at`, `check_level`
+(impl-speed S1); on the Work topic itself `select` ({n, ids}) and `checkpoints` (see Check plan below). All `phase` commands take the Work topic's file lock (`.lock`), since
 several agents write phases at once.
 
 - The user ticks phases and presses **Start selected**: that is the
@@ -471,6 +472,38 @@ several agents write phases at once.
   Claude pushes the phase's commits and runs `parley.sh phase <id> pushed` (sets `pushed:
   true`, and `committed`); the phase moves to Completed. A push asked for in the chat ends
   the same way.
+- **Check plan (decision impl-speed S1, 2026-12-23)**: a run plan has a check plan, reviewed
+  with the plan before Start. Each phase may name its minimum check level, `check_level`
+  (`L1`…`L4`; L2 = fast gate, L3 = full gate, L4 = release gate; `parley.sh phase <id> level
+  L3`, `level -` removes it); its row shows it as a small badge before the title. Phases are
+  grouped into **check points**: one gate run after a group, at the highest level of the group.
+  They live in their own list `checkpoints` on the Work topic (not in `phases`, so every count,
+  tick, time estimate and the status strip stay phases only, and Work data without check
+  points renders unchanged): `{id, kind: "checkpoint", topic, level, after: [phase ids], why,
+  state, result, at, title?}`, state `planned` / `running` / `green` / `red`.
+  `parley.sh checkpoint CP1 add cw51b-bugs L3 "BF1,BF4" "<why>"` adds it (again: updates
+  topic, level, after and why, keeps state and result; refuses unknown phases and levels; notes
+  a phase whose `check_level` is above the check point's level); `… state running`, `… state
+  green|red "<gate result>"` (planned/running without a result clear the old one), `… remove`,
+  `… show`. The page shows a check point as a slim bar right after the phase of its `after`
+  list that comes last in run order, wherever that phase is listed (Open, Ready, Completed;
+  inside that phase's topic group): "○/⟳/✓/✗ Check point CP1 · L3 · after BF1 + BF4", the
+  state on the right, "why: …" and the gate result below (dashed grey = planned, green =
+  running/green, red = red). One whose phases are all unknown shows at the end of the Open
+  part. The sidebar lists it under that phase. Check points have **no tick box**: they are
+  not started on their own but run inside the run after their phases; `parley.sh status work`
+  lists those that are not green.
+- **Gate hook** (impl-speed r9): a gate reports its own check point, so the Work tab updates
+  without an agent doing it by hand. The contract: whoever starts a gate for a check point sets
+  `PARLEY_CHECKPOINT=<id>` (e.g. `PARLEY_CHECKPOINT=GCP1 photracs/tools/gate.sh fast`); the gate
+  then calls, only if that variable is set and `parley.sh` exists (`$PARLEY_HOME` or
+  `~/development/parley`), `parley.sh gate-report <id> start "<mode>"` at its start and
+  `parley.sh gate-report <id> end <exit code> "<one-line summary>"` at its end. `start` sets the
+  check point `running` (clears the old result, records the start); `end` sets `green` (exit 0)
+  or `red`, with the summary, the minutes taken and "reported by the gate" as its result.
+  `gate-report` never fails its caller: an unknown check point or a broken file prints a line on
+  stderr and exits 0. The gate code lives in the code repos (each repo knows its own suites);
+  parley only offers this command.
 
 **Known limits (tool review 2, 2026-12-14):** `open <t>` with a page
 already open does not switch that page to `<t>`; Start in the Work tab
